@@ -1,0 +1,203 @@
+export type ThemeId = 'constructivism' | 'pixel' | 'starmap' | 'paper';
+export type ViewId = 'dashboard' | 'focus' | 'review' | 'collect' | 'knowledge' | 'library' | 'ai' | 'reflect';
+export type CollectTab = 'notes' | 'excerpts' | 'aichat' | 'trash';
+export type NodeStatus = 'locked' | 'available' | 'learning' | 'mastered' | 'review';
+export type NodeType = 'concept' | 'skill' | 'fact' | 'doubt';
+
+export interface PomoConfig {
+  focusMin: number;
+  shortMin: number;
+  longMin: number;
+  sound: boolean;
+  switchAlert: boolean;
+  reminderTime: string;
+}
+
+export interface Prefs {
+  mouseGlow: boolean;
+  animations: boolean;
+  showDashHeatmap: boolean;
+  pomo?: PomoConfig;
+  /** User-defined priority order of the top navigation sections. Missing = default order. */
+  navOrder?: ViewId[];
+  /** Public GitHub repository (owner/repo) used by the manual update checker. Missing/empty = not configured. */
+  updateRepo?: string;
+}
+
+export interface Note {
+  id: string;
+  text: string;
+  tag: string;
+  pinned: boolean;
+  date: string;
+}
+
+export interface NodeSource {
+  title: string;
+  ref?: string;
+}
+
+export interface NodeQuiz {
+  id: string;
+  q: string;
+  a: string;
+  passed: boolean;
+  xpAwarded?: boolean;
+  intervalDays?: number;
+  nextReviewAt?: string;
+}
+
+export interface KnowledgeNode {
+  id: string;
+  title: string;
+  type: NodeType;
+  status: NodeStatus;
+  summary: string;
+  tags: string[];
+  prereqs: string[];
+  related: string[];
+  sources: NodeSource[];
+  x: number;
+  y: number;
+  manualUnverified?: boolean;
+  quizzes?: NodeQuiz[];
+  focusMin?: number;
+}
+
+export interface Excerpt {
+  id: string;
+  quote: string;
+  paraphrase: string;
+  sourceTitle: string;
+  locator: string;
+  nodeId: string;
+  /** Which books/videos source this excerpt came from (M2). */
+  sourceId?: string;
+  tags: string[];
+  date: string;
+}
+
+export interface Task {
+  id: string;
+  title: string;
+  tag: string;
+  est: number;
+  donePomo: number;
+  duration: number;
+  done: boolean;
+  priority: 'high' | 'med' | 'low';
+  nodeId: string;
+  order: number;
+}
+
+export interface Reflection {
+  id: string;
+  date: string;
+  period: string;
+  good: string;
+  stuck: string;
+  next: string;
+}
+
+export interface Doubt {
+  id: string;
+  question: string;
+  status: 'open' | 'solved';
+  answer: string;
+  date: string;
+}
+
+export interface FocusLog {
+  id: string;
+  date: string;
+  time: string;
+  minutes: number;
+  task: string;
+  tag?: string;
+  taskId?: string;
+  note?: string;
+}
+
+export interface TrashEntry {
+  id: string;
+  kind: 'note' | 'excerpt' | 'task';
+  item: Note | Excerpt | Task;
+  deletedAt: string;
+}
+
+export interface AppData {
+  version: 1;
+  theme: ThemeId;
+  view: ViewId;
+  collectTab: CollectTab;
+  selectedNodeId: string | null;
+  prefs: Prefs;
+  notes: Note[];
+  nodes: KnowledgeNode[];
+  excerpts: Excerpt[];
+  tasks: Task[];
+  reflections: Reflection[];
+  doubts: Doubt[];
+  focusLogs: FocusLog[];
+  trash: TrashEntry[];
+  lastSavedAt: string;
+}
+
+export interface ThemeDef {
+  id: ThemeId;
+  name: string;
+  short: string;
+  emblem: string;
+  desc: string;
+  swatches: string[];
+}
+
+export const THEMES: ThemeDef[] = [
+  {
+    id: 'constructivism',
+    name: '构成主义 · 报刊编辑',
+    short: '构成',
+    emblem: '工',
+    desc: '暖米纸、品牌红、锐利直角与克制的编辑感',
+    swatches: ['#C83226', '#1C1A18', '#EFE9DC', '#216E4E'],
+  },
+  {
+    id: 'pixel',
+    name: '像素物语 · 暖屋手账',
+    short: '像素',
+    emblem: '田',
+    desc: '森林绿品牌主色、奶油羊皮纸与温润硬边',
+    swatches: ['#3D7A47', '#4A3222', '#FFFBF0', '#D99B26'],
+  },
+  {
+    id: 'starmap',
+    name: '深空星图 · 观测站',
+    short: '星图',
+    emblem: '✦',
+    desc: '深岩蓝底、青蓝聚焦微光与低噪点星图',
+    swatches: ['#0C121D', '#38BDF8', '#131C2B', '#34D399'],
+  },
+  {
+    id: 'paper',
+    name: '极简书房 · 静阅宣纸',
+    short: '书房',
+    emblem: '书',
+    desc: '松烟青绿、宣纸柔光与宽留白',
+    swatches: ['#2F5D50', '#F5F2EB', '#FFFDF9', '#D4CCC0'],
+  },
+];
+
+export const NODE_STATUS_META: Record<NodeStatus, { label: string; pill: string }> = {
+  locked: { label: '未解锁', pill: '' },
+  available: { label: '可探索', pill: 'pill-warn' },
+  learning: { label: '学习中', pill: 'pill-info' },
+  mastered: { label: '已掌握', pill: 'pill-ok' },
+  review: { label: '待复习', pill: 'pill-danger' },
+};
+
+export const NODE_TYPE_META: Record<NodeType, { label: string }> = {
+  concept: { label: '概念' },
+  skill: { label: '技能' },
+  fact: { label: '事实' },
+  doubt: { label: '疑问' },
+};

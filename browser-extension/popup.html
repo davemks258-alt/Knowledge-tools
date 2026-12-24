@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>知工 · AI 对话采集</title>
+<style>
+  * { box-sizing: border-box; }
+  body { width: 360px; margin: 0; padding: 12px; font-family: system-ui, "Microsoft YaHei", sans-serif; background: #EFE9DC; color: #181614; font-size: 12.5px; }
+  h3 { margin: 0 0 2px; font-size: 15px; }
+  .sub { color: #5C5549; font-size: 11px; margin-bottom: 8px; }
+  label { display: block; font-size: 11.5px; font-weight: 700; margin-top: 6px; }
+  input, textarea { width: 100%; border: 2px solid #181614; padding: 6px 7px; font-size: 12px; background: #FFFDF8; color: #181614; font-family: inherit; }
+  textarea { height: 150px; resize: vertical; line-height: 1.5; font-size: 11.5px; margin-top: 6px; }
+  .row { display: flex; gap: 6px; margin-top: 8px; flex-wrap: wrap; }
+  button { flex: 1; min-width: 76px; padding: 7px 6px; border: 2px solid #181614; background: #FBF8F1; color: #181614; font-weight: 700; cursor: pointer; font-family: inherit; font-size: 12px; }
+  button:hover { background: #E8E0D0; }
+  button.primary { background: #C83226; color: #FFFDF8; }
+  button:disabled { opacity: .5; cursor: not-allowed; }
+  .settings { border-top: 1px dashed #B7AE9E; margin-top: 10px; padding-top: 4px; }
+  .hint { font-size: 10.5px; color: #5C5549; margin-top: 3px; line-height: 1.5; }
+  #msg { font-size: 11.5px; margin-top: 7px; min-height: 18px; color: #216E4E; word-break: break-word; }
+  #msg.err { color: #B42318; }
+</style>
+</head>
+<body>
+  <h3>知工 · AI 对话采集</h3>
+  <div class="sub">ChatGPT / Gemini / Claude / DeepSeek · 一键抓成「我 / AI」Markdown</div>
+  <label for="title">对话标题</label>
+  <input id="title" maxlength="120" placeholder="抓到后自动用页面标题，也可以自己改" />
+  <textarea id="out" aria-label="抓取结果" placeholder="点击「抓取当前页」自动提取对话…"></textarea>
+  <div class="row">
+    <button id="grab" class="primary" type="button">抓取当前页</button>
+    <button id="copy" type="button">复制 MD</button>
+  </div>
+  <div class="row">
+    <button id="download" type="button">下载 .md</button>
+    <button id="push" class="primary" type="button">推送到知工</button>
+  </div>
+  <div class="settings">
+    <label for="api">本机收件箱 API 地址（默认 127.0.0.1:4177）</label>
+    <input id="api" placeholder="http://127.0.0.1:4177" autocomplete="off" />
+    <label for="token">访问令牌（只在本机 API 设置了 KNO_API_TOKEN 时填写）</label>
+    <input id="token" type="password" placeholder="没设令牌就留空" autocomplete="off" />
+    <div class="hint">先运行知工目录里的 mcp-server/start-local-api.cmd。令牌只保存在本浏览器扩展的本地存储里，不会发给其他网站。</div>
+  </div>
+  <div id="msg" role="status" aria-live="polite"></div>
+  <script src="extract.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

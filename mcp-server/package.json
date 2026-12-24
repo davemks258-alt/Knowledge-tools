@@ -1,0 +1,11 @@
+{
+  "name": "kno-os-mcp-server",
+  "version": "0.8.0",
+  "private": true,
+  "type": "module",
+  "description": "KNO-OS local MCP stdio server and local HTTP inbox API (Node 22.13+/24 built-in node:sqlite)",
+  "scripts": {
+    "mcp": "node index.mjs",
+    "api": "node local-api.mjs"
+  }
+}

@@ -1,0 +1,24 @@
+{
+  "manifest_version": 3,
+  "name": "知工 KNO-OS · AI 对话采集",
+  "version": "0.8.0",
+  "description": "一键抓取当前网页的 AI 对话（ChatGPT / Gemini / Claude / DeepSeek）为「我 / AI」Markdown，可复制、下载或推送到知工本地收件箱。",
+  "permissions": ["activeTab", "scripting", "storage", "clipboardWrite"],
+  "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],
+  "action": {
+    "default_popup": "popup.html",
+    "default_title": "知工 · 采集当前 AI 对话",
+    "default_icon": {
+      "16": "icons/16.png",
+      "32": "icons/32.png",
+      "48": "icons/48.png",
+      "128": "icons/128.png"
+    }
+  },
+  "icons": {
+    "16": "icons/16.png",
+    "32": "icons/32.png",
+    "48": "icons/48.png",
+    "128": "icons/128.png"
+  }
+}

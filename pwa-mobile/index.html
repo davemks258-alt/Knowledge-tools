@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#C83226" />
+  <meta name="description" content="知工 KNO-OS 手机快记：离线暂存，连上局域网电脑后自动同步。" />
+  <link rel="manifest" href="manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="icons/icon-180.png" />
+  <title>知工 · 手机快记</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body { min-height: 100%; }
+    body { margin: 0; padding: 18px 16px 36px; font-family: system-ui, -apple-system, "Microsoft YaHei", "PingFang SC", sans-serif; background: #EFE9DC; color: #181614; line-height: 1.55; }
+    .wrap { max-width: 560px; margin: 0 auto; }
+    .brand { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+    .emblem { width: 40px; height: 40px; display: grid; place-items: center; background: #C83226; color: #FFFDF8; font-weight: 900; font-size: 19px; border: 2px solid #181614; transform: rotate(-3deg); }
+    h1 { margin: 0; font-size: 21px; letter-spacing: .2px; }
+    .sub { color: #5C5549; font-size: 12px; }
+    .card { background: #FBF8F1; border: 2px solid #181614; box-shadow: 4px 4px 0 #181614; padding: 15px; margin-bottom: 18px; }
+    .muted { color: #5C5549; font-size: 12.5px; }
+    label { display: block; font-size: 12px; font-weight: 700; margin: 10px 0 4px; }
+    textarea, input { width: 100%; box-sizing: border-box; border: 1.5px solid #181614; padding: 10px; font-size: 16px; background: #FFFDF8; color: #181614; font-family: inherit; }
+    textarea { min-height: 140px; resize: vertical; line-height: 1.6; }
+    input { font-size: 14px; }
+    button { width: 100%; padding: 12px 10px; margin-top: 10px; border: 2px solid #181614; background: #C83226; color: #FFFDF8; font-weight: 800; font-size: 15px; cursor: pointer; font-family: inherit; }
+    button.sec { background: #216E4E; }
+    button.small { background: #FBF8F1; color: #181614; font-size: 13px; padding: 8px; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+    details { margin-top: 10px; border-top: 1px dashed #B7AE9E; padding-top: 8px; }
+    summary { cursor: pointer; font-weight: 700; font-size: 13px; }
+    .hint { font-size: 11.5px; color: #5C5549; margin-top: 4px; line-height: 1.6; }
+    .between { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .pill { display: inline-block; padding: 2px 9px; background: #E7DFD0; font-size: 12px; font-weight: 700; border: 1px solid #181614; }
+    .qlist { margin-top: 10px; display: flex; flex-direction: column; gap: 8px; }
+    .qitem { border: 1px solid #181614; background: #FFFDF8; padding: 9px 10px; }
+    .qtext { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+    .qmeta { color: #5C5549; font-size: 11px; margin-top: 4px; }
+    #status { margin-top: 12px; min-height: 20px; font-size: 13px; overflow-wrap: anywhere; }
+    #status.err { color: #B42318; }
+    .footer { text-align: center; color: #7A7164; font-size: 11px; margin-top: 8px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="brand">
+      <div class="emblem" aria-hidden="true">工</div>
+      <div>
+        <h1>知工 · 手机快记</h1>
+        <div class="sub">没网也能记 · 连上家里电脑自动同步到「收集 → 便签」</div>
+      </div>
+    </div>
+
+    <section class="card">
+      <label for="txt">快记内容（灵感、待学、摘录、分享来的文章…）</label>
+      <textarea id="txt" placeholder="随手记点东西…&#10;也可以从其他 App 用系统「分享」发到知工快记。"></textarea>
+      <details id="settings">
+        <summary>同步设置（电脑局域网 API 地址 + 访问令牌）</summary>
+        <label for="api">电脑局域网 API 地址</label>
+        <input id="api" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="http://192.168.1.10:4177" />
+        <label for="tok">访问令牌（电脑端设置了 KNO_API_TOKEN 才需要）</label>
+        <input id="tok" type="password" autocomplete="off" placeholder="与电脑端设置的令牌一致" />
+        <div class="hint">先在电脑上运行 mcp-server/start-local-api-lan.cmd；手机和电脑要连同一个 Wi-Fi。令牌只保存在这台手机浏览器里。</div>
+      </details>
+      <button id="save" type="button">存入离线队列（没网也能记）</button>
+      <button id="sync" class="sec" type="button">立即同步到电脑知工</button>
+      <div id="status" class="muted" role="status" aria-live="polite"></div>
+    </section>
+
+    <section class="card">
+      <div class="between">
+        <b>待同步队列</b>
+        <span id="count" class="pill">0 条</span>
+      </div>
+      <div id="qlist" class="qlist"><p class="muted">正在读取…</p></div>
+      <div class="hint">每条都带有唯一 id：同步成功才从队列移除；网络中断重试不会重复写入。电脑上的知工开着时会自动出现在便签里。</div>
+    </section>
+
+    <div class="footer">知工 KNO-OS 0.8.0 · 手机快记 PWA</div>
+  </div>
+
+  <script>
+  (function () {
+    'use strict';
+    var OUTBOX_KEY = 'kno_mobile_outbox_v1';
+    var API_KEY = 'kno_api';
+    var TOKEN_KEY = 'kno_api_token';
+    var DRAFT_KEY = 'kno_mobile_draft_v1';
+    var $ = function (id) { return document.getElementById(id); };
+    var txt = $('txt'), api = $('api'), tok = $('tok'), statusEl = $('status');
+    var qlist = $('qlist'), countEl = $('count'), saveBtn = $('save'), syncBtn = $('sync');
+    var syncing = false;
+
+    function newId() {
+      if (window.crypto && typeof crypto.randomUUID === 'function') {
+        return 'nt_' + crypto.randomUUID().replace(/-/g, '').slice(0, 16);
+      }
+      return 'nt_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+    }
+    function readQueue() {
+      try {
+        var q = JSON.parse(localStorage.getItem(OUTBOX_KEY) || '[]');
+        if (!Array.isArray(q)) return [];
+        return q.filter(function (x) { return x && typeof x.text === 'string' && x.text.trim() && typeof x.id === 'string'; });
+      } catch (e) { return []; }
+    }
+    function writeQueue(q) {
+      try { localStorage.setItem(OUTBOX_KEY, JSON.stringify(q)); } catch (e) { /* storage full/private mode */ }
+    }
+    function setStatus(text, isError) {
+      statusEl.textContent = text;
+      statusEl.className = isError ? 'err' : 'muted';
+    }
+    function updateCount() { countEl.textContent = readQueue().length + ' 条'; }
+    function renderQueue() {
+      var q = readQueue();
+      qlist.replaceChildren();
+      if (!q.length) {
+        var p = document.createElement('p');
+        p.className = 'muted';
+        p.textContent = '已全部同步。';
+        qlist.appendChild(p);
+        updateCount();
+        return;
+      }
+      q.forEach(function (item) {
+        var row = document.createElement('div'); row.className = 'qitem';
+        var textEl = document.createElement('div'); textEl.className = 'qtext';
+        textEl.textContent = item.text.length > 200 ? item.text.slice(0, 200) + '…' : item.text;
+        var meta = document.createElement('div'); meta.className = 'qmeta';
+        var when = item.createdAt ? new Date(item.createdAt) : new Date();
+        meta.textContent = (item.tag || '手机快记') + ' · ' + (isNaN(when.getTime()) ? '' : when.toLocaleString());
+        row.appendChild(textEl); row.appendChild(meta); qlist.appendChild(row);
+      });
+      updateCount();
+    }
+    function loadSettings() {
+      try {
+        api.value = localStorage.getItem(API_KEY) || '';
+        tok.value = localStorage.getItem(TOKEN_KEY) || '';
+      } catch (e) { /* ignore */ }
+    }
+    function saveSettings() {
+      try {
+        localStorage.setItem(API_KEY, api.value.trim());
+        localStorage.setItem(TOKEN_KEY, tok.value.trim());
+      } catch (e) { /* ignore */ }
+    }
+    api.addEventListener('change', saveSettings);
+    tok.addEventListener('change', saveSettings);
+    txt.addEventListener('input', function () {
+      try { localStorage.setItem(DRAFT_KEY, txt.value); } catch (e) { /* ignore */ }
+    });
+
+    function enqueue(text, tag) {
+      var items = readQueue();
+      items.unshift({ id: newId(), text: text.trim(), tag: tag || '手机快记', createdAt: new Date().toISOString() });
+      writeQueue(items);
+      renderQueue();
+    }
+    function saveDraft() {
+      var text = txt.value.trim();
+      if (!text) { setStatus('先写点内容再保存。', true); return false; }
+      enqueue(text, '手机快记');
+      txt.value = '';
+      try { localStorage.removeItem(DRAFT_KEY); } catch (e) { /* ignore */ }
+      setStatus('已存入手机离线队列（没网也不会丢）。');
+      if (api.value.trim()) void syncOutbox(false);
+      return true;
+    }
+    saveBtn.addEventListener('click', saveDraft);
+    txt.addEventListener('keydown', function (e) {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') { e.preventDefault(); saveDraft(); }
+    });
+
+    async function syncOutbox(manual) {
+      if (syncing) return;
+      saveSettings();
+      var base = api.value.trim().replace(/\/+$/, '');
+      if (!base) {
+        if (manual) setStatus('请先在「同步设置」里填写电脑局域网 API 地址。', true);
+        return;
+      }
+      var q = readQueue();
+      if (!q.length) { if (manual) setStatus('现在没有待同步的内容。'); return; }
+      if (navigator.onLine === false) {
+        if (manual) setStatus('手机当前离线，内容已保存在离线队列；联网后会自动同步。', true);
+        return;
+      }
+      var token = tok.value.trim();
+      syncing = true;
+      saveBtn.disabled = true; syncBtn.disabled = true;
+      setStatus('正在同步 ' + q.length + ' 条到电脑知工…');
+      var sent = 0;
+      var left = [];
+      var failMsg = '';
+      try {
+        for (var i = 0; i < q.length; i++) {
+          var item = q[i];
+          try {
+            var resp = await fetch(base + '/api/inbox', {
+              method: 'POST',
+              headers: Object.assign({ 'Content-Type': 'application/json' }, token ? { Authorization: 'Bearer ' + token } : {}),
+              body: JSON.stringify({ id: item.id, type: 'note', title: '', body: item.text, tag: item.tag || '手机快记' }),
+            });
+            if (!resp.ok) {
+              var detail = '';
+              try { var j = await resp.json(); detail = j && j.error ? j.error : ''; } catch (e2) { /* ignore */ }
+              throw new Error('HTTP ' + resp.status + (detail ? '：' + detail : ''));
+            }
+            sent++;
+          } catch (err) {
+            left = q.slice(i);
+            failMsg = err && err.message ? err.message : String(err);
+            break;
+          }
+        }
+      } finally {
+        syncing = false;
+        saveBtn.disabled = false; syncBtn.disabled = false;
+      }
+      writeQueue(left);
+      renderQueue();
+      if (!left.length) {
+        setStatus('同步成功：' + sent + ' 条已送到知工「收集 → 便签」。');
+      } else if (sent > 0) {
+        setStatus('已发送 ' + sent + ' 条，还有 ' + left.length + ' 条待同步（' + failMsg + '）。', true);
+      } else {
+        setStatus('还连不上电脑知工（' + failMsg + '）。内容仍在离线队列，请检查地址、令牌和 Wi-Fi。', true);
+      }
+    }
+    syncBtn.addEventListener('click', function () { void syncOutbox(true); });
+
+    function maybeAutoSync() {
+      if (syncing) return;
+      if (!api.value.trim()) return;
+      if (navigator.onLine === false) return;
+      if (!readQueue().length) return;
+      void syncOutbox(false);
+    }
+    window.addEventListener('online', function () { setStatus('网络恢复了，正在尝试同步…'); maybeAutoSync(); });
+    window.addEventListener('offline', function () { setStatus('手机当前离线。新记的内容会先存离线队列，联网后自动同步。'); });
+
+    // PWA share target (?title=&text=&url=): auto-capture into the offline queue, then clean the URL.
+    var params = new URLSearchParams(location.search);
+    var shared = [params.get('title'), params.get('text'), params.get('url')].filter(Boolean).join('\n').trim();
+    if (shared) {
+      enqueue(shared, '系统分享');
+      setStatus('已从系统分享收到内容，存入离线队列。');
+      try { history.replaceState(null, '', location.pathname); } catch (e) { /* ignore */ }
+      if (api.value.trim()) void syncOutbox(false);
+    } else {
+      try {
+        var draft = localStorage.getItem(DRAFT_KEY);
+        if (draft) txt.value = draft;
+      } catch (e) { /* ignore */ }
+    }
+
+    loadSettings();
+    renderQueue();
+    // Settings may load after share check above; trigger auto-sync if configured.
+    if (readQueue().length) maybeAutoSync();
+    window.setInterval(function () {
+      if (!syncing && navigator.onLine !== false && api.value.trim() && readQueue().length) void syncOutbox(false);
+    }, 20000);
+
+    // Small diagnostics hook used by local verification scripts (does not expose secrets).
+    window.__knoMobile = {
+      syncOutbox: function () { return syncOutbox(false); },
+      readQueue: readQueue,
+      enqueue: enqueue,
+      renderQueue: renderQueue,
+    };
+
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('./sw.js').catch(function (err) { console.warn('Service worker registration failed:', err); });
+    }
+  })();
+  </script>
+</body>
+</html>

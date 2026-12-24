@@ -1,0 +1,114 @@
+:root {
+  --font-sans: "Inter", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", system-ui, sans-serif;
+  --font-serif: Georgia, "Songti SC", "STSong", serif;
+  --font-mono: "JetBrains Mono", "Fira Code", ui-monospace, SFMono-Regular, monospace;
+  --topbar-h: 58px;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+
+  /* Semantic colors stay independent from each theme's brand color. */
+  --sem-ok: #216E4E;
+  --sem-ok-bg: rgba(33, 110, 78, 0.12);
+  --sem-warn: #A86408;
+  --sem-warn-bg: rgba(202, 138, 4, 0.14);
+  --sem-info: #1D5E96;
+  --sem-info-bg: rgba(29, 94, 150, 0.12);
+  --sem-danger: #B42318;
+  --sem-danger-bg: rgba(180, 35, 24, 0.11);
+}
+
+[data-theme="constructivism"] {
+  --bg: #EFE9DC;
+  --bg-edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240' viewBox='0 0 240 240'%3E%3Cpath d='M0 240 L240 0' stroke='%23161616' stroke-opacity='0.025' stroke-width='1'/%3E%3Ccircle cx='200' cy='40' r='26' fill='none' stroke='%23C83226' stroke-opacity='0.04' stroke-width='4'/%3E%3C/svg%3E");
+  --surface: #FBF8F1;
+  --surface-2: #F0EADF;
+  --ink: #181614;
+  --ink-2: #4A443B;
+  --ink-muted: #5C5549;
+  --brand: #C83226;
+  --brand-ink: #FFFDF8;
+  --border: #1C1A18;
+  --border-soft: rgba(28, 26, 24, 0.16);
+  --bw: 2px;
+  --radius: 0px;
+  --shadow: 4px 4px 0 #1C1A18;
+  --shadow-sm: 2px 2px 0 #1C1A18;
+  --sheen: rgba(200, 50, 38, 0.08);
+  --canvas-bg: #EAE3D4;
+  --heat-0: #E2DACB; --heat-1: #9DC5B1; --heat-2: #5BA382; --heat-3: #2E7D5B; --heat-4: #185139;
+  --title-font: var(--font-serif);
+  --theme-stripe: linear-gradient(90deg, #C83226 0 18%, #1C1A18 18% 100%);
+}
+
+[data-theme="pixel"] {
+  --bg: #F1E4C9;
+  --bg-edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='48' height='48' viewBox='0 0 48 48'%3E%3Crect width='24' height='24' fill='%234A3222' fill-opacity='0.025'/%3E%3Crect x='24' y='24' width='24' height='24' fill='%234A3222' fill-opacity='0.025'/%3E%3C/svg%3E");
+  --surface: #FFFBF0;
+  --surface-2: #F3E8CE;
+  --ink: #382315;
+  --ink-2: #5A3D28;
+  --ink-muted: #6C4D35;
+  --brand: #3D7A47;
+  --brand-ink: #FFFDF8;
+  --border: #4A3222;
+  --border-soft: rgba(74, 50, 34, 0.18);
+  --bw: 2.5px;
+  --radius: 4px;
+  --shadow: 3px 3px 0 #4A3222;
+  --shadow-sm: 2px 2px 0 #4A3222;
+  --sheen: rgba(61, 122, 71, 0.10);
+  --canvas-bg: #ECDEC0;
+  --heat-0: #E7D9B9; --heat-1: #C2DC98; --heat-2: #87BA5E; --heat-3: #4E8B3B; --heat-4: #2D5C22;
+  --title-font: var(--font-sans);
+  --theme-stripe: repeating-linear-gradient(90deg, #3D7A47 0 24px, #D99B26 24px 48px, #C86D44 48px 72px);
+  --font-sans: "PingFang SC", "Microsoft YaHei", ui-monospace, "Courier New", monospace;
+}
+
+[data-theme="starmap"] {
+  --bg: #0C121D;
+  --bg-edge: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='260' height='260' viewBox='0 0 260 260'%3E%3Ccircle cx='35' cy='45' r='1' fill='%23ffffff' fill-opacity='0.28'/%3E%3Ccircle cx='180' cy='70' r='1.1' fill='%2338BDF8' fill-opacity='0.28'/%3E%3Ccircle cx='90' cy='200' r='0.9' fill='%23ffffff' fill-opacity='0.22'/%3E%3Ccircle cx='220' cy='210' r='1' fill='%23A78BFA' fill-opacity='0.25'/%3E%3C/svg%3E");
+  --surface: #131C2B;
+  --surface-2: #1A2639;
+  --ink: #E6EDF6;
+  --ink-2: #B9C7DA;
+  --ink-muted: #93A6BF;
+  --brand: #38BDF8;
+  --brand-ink: #071622;
+  --border: #2C3D58;
+  --border-soft: rgba(148, 175, 212, 0.16);
+  --bw: 1px;
+  --radius: 8px;
+  --shadow: 0 8px 24px rgba(0, 0, 0, 0.36);
+  --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --sheen: rgba(56, 189, 248, 0.10);
+  --canvas-bg: #0A0F19;
+  --sem-ok: #34D399; --sem-ok-bg: rgba(52, 211, 153, 0.14);
+  --sem-warn: #FBBF24; --sem-warn-bg: rgba(251, 191, 36, 0.14);
+  --sem-info: #60A5FA; --sem-info-bg: rgba(96, 165, 250, 0.14);
+  --sem-danger: #F87171; --sem-danger-bg: rgba(248, 113, 113, 0.14);
+  --heat-0: #182334; --heat-1: #16405B; --heat-2: #1A6B8F; --heat-3: #2298C4; --heat-4: #38BDF8;
+  --title-font: var(--font-sans);
+  --theme-stripe: linear-gradient(90deg, #38BDF8, #818CF8);
+}
+
+[data-theme="paper"] {
+  --bg: #F5F2EB;
+  --bg-edge: none;
+  --surface: #FFFDF9;
+  --surface-2: #EFEBE1;
+  --ink: #27231F;
+  --ink-2: #4A443D;
+  --ink-muted: #665F56;
+  --brand: #2F5D50;
+  --brand-ink: #FFFFFF;
+  --border: #D4CCC0;
+  --border-soft: rgba(39, 35, 31, 0.12);
+  --bw: 1px;
+  --radius: 8px;
+  --shadow: 0 4px 16px rgba(39, 35, 31, 0.055);
+  --shadow-sm: 0 1px 4px rgba(39, 35, 31, 0.045);
+  --sheen: rgba(47, 93, 80, 0.06);
+  --canvas-bg: #EEE9DF;
+  --heat-0: #E8E2D6; --heat-1: #BED6CC; --heat-2: #86B3A1; --heat-3: #4E8671; --heat-4: #2F5D50;
+  --title-font: var(--font-serif);
+  --theme-stripe: linear-gradient(90deg, #2F5D50, #8A9A8B);
+}

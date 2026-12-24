@@ -1,0 +1,24 @@
+{
+  "id": "./index.html",
+  "name": "知工 · 手机快记",
+  "short_name": "知工快记",
+  "description": "知工 KNO-OS 的手机快记 PWA：离线暂存，连上局域网电脑后自动同步到「收集 → 便签」。",
+  "lang": "zh-CN",
+  "dir": "ltr",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait-primary",
+  "background_color": "#EFE9DC",
+  "theme_color": "#C83226",
+  "icons": [
+    { "src": "icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ],
+  "share_target": {
+    "action": "./index.html",
+    "method": "GET",
+    "enctype": "application/x-www-form-urlencoded",
+    "params": { "title": "title", "text": "text", "url": "url" }
+  }
+}

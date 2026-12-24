@@ -27,11 +27,11 @@ export function ConfirmDialogHost() {
   const danger = options.tone === 'danger';
   return (
     <div className="modal-bg confirm-bg" onMouseDown={e => { if (e.target === e.currentTarget) cancel(); }}>
-      <div className={`modal small confirm-modal${danger ? ' danger' : ''}`} role="alertdialog" aria-modal="true" aria-label={options.title || '确认操作'}>
+      <div className={`modal small confirm-modal${danger ? ' danger' : ''}`} data-confirm-tone={danger ? 'danger' : 'default'} role="alertdialog" aria-modal="true" aria-label={options.title || '确认操作'}>
         <div className="confirm-head">
           <span className="confirm-icon" aria-hidden="true"><Icon icon={danger ? Trash2 : ShieldAlert} size={22} /></span>
           <div className="grow">
-            <div className="eyebrow" style={{ color: danger ? 'var(--sem-danger)' : 'var(--brand)', fontSize: 11, fontWeight: 800, letterSpacing: 1 }}>PLEASE CONFIRM</div>
+            <div className="eyebrow confirm-eyebrow">PLEASE CONFIRM</div>
             <h2 className="t-sec m-0">{options.title || '确认操作'}</h2>
           </div>
           <button type="button" className="icon-btn" onClick={cancel} aria-label="关闭确认框"><Icon icon={X} /></button>
@@ -42,7 +42,7 @@ export function ConfirmDialogHost() {
           <button type="button" id="confirm-dialog-cancel" className="btn btn-quiet" onClick={cancel} autoFocus>
             {options.cancelLabel || '取消'}
           </button>
-          <button type="button" id="confirm-dialog-accept" className={`btn ${danger ? 'btn-danger' : 'btn-brand'}`} onClick={accept}>
+          <button type="button" id="confirm-dialog-accept" className={`btn confirm-accept ${danger ? 'confirm-accept-danger' : 'confirm-accept-default'}`} onClick={accept}>
             {options.confirmLabel || '确认'}
           </button>
         </div>

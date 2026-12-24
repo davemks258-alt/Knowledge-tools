@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "知工 KNO-OS · AI 对话采集",
-  "version": "0.8.0",
+  "version": "0.8.1",
   "description": "一键抓取当前网页的 AI 对话（ChatGPT / Gemini / Claude / DeepSeek）为「我 / AI」Markdown，可复制、下载或推送到知工本地收件箱。",
   "permissions": ["activeTab", "scripting", "storage", "clipboardWrite"],
   "host_permissions": ["http://127.0.0.1/*", "http://localhost/*"],

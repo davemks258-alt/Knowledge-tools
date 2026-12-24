@@ -18,7 +18,7 @@ import type {
   ViewId,
 } from '../types';
 import { THEMES } from '../types';
-import { clockTime, dateStr } from '../lib/date';
+import { clockTime, dateStr, daysUntil, isValidDateStr } from '../lib/date';
 import { clone, uid } from '../lib/misc';
 import { extractWikiTitles } from '../lib/WikiText';
 import { getEvidence } from '../lib/evidence';
@@ -201,7 +201,9 @@ interface AppActions {
   toggleRelated: (idA: string, idB: string) => void;
   addNodeSource: (nodeId: string, title: string, ref?: string) => void;
   removeNodeSource: (nodeId: string, index: number) => void;
-  addNodeQuiz: (nodeId: string, q: string, a: string) => boolean;
+  addNodeQuiz: (nodeId: string, q: string, a: string, nextReviewAt?: string) => boolean;
+  updateNodeQuiz: (nodeId: string, quizId: string, input: { q: string; a: string; nextReviewAt: string }) => boolean;
+  scheduleNodeQuiz: (nodeId: string, quizId: string, nextReviewAt: string) => boolean;
   deleteNodeQuiz: (nodeId: string, quizId: string) => void;
   markQuizResult: (nodeId: string, quizId: string, passed: boolean, extSourceCount?: number) => void;
   importRoadmap: (items: RoadmapImportItem[]) => number;
@@ -505,19 +507,61 @@ export const useAppStore = create<AppStore>((set, get) => {
       });
     },
 
-    addNodeQuiz: (nodeId, q, a) => {
+    addNodeQuiz: (nodeId, q, a, nextReviewAt) => {
       const cq = q.trim();
       const ca = (a ?? '').trim();
       if (!cq) return false;
+      const reviewDate = (nextReviewAt ?? '').trim() || dateStr(0);
+      if (!isValidDateStr(reviewDate)) return false;
       const target = get().nodes.find(n => n.id === nodeId);
       if (!target) return false;
       // Idempotent: patch approvals retried after a queue-write failure and repeated AI imports must not duplicate questions.
       if ((target.quizzes ?? []).some(x => x.q.trim() === cq && (x.a ?? '').trim() === ca)) return false;
       const quiz: NodeQuiz = {
-        id: uid('qz'), q: cq, a: ca, passed: false, xpAwarded: false, intervalDays: 0, nextReviewAt: dateStr(0),
+        id: uid('qz'), q: cq, a: ca, passed: false, xpAwarded: false,
+        intervalDays: Math.max(0, daysUntil(reviewDate) || 0), nextReviewAt: reviewDate,
       };
       commit({
         nodes: get().nodes.map(n => n.id === nodeId ? { ...n, quizzes: [...(n.quizzes ?? []), quiz] } : n),
+      });
+      return true;
+    },
+
+    updateNodeQuiz: (nodeId, quizId, input) => {
+      const cq = input.q.trim();
+      const ca = (input.a ?? '').trim();
+      const reviewDate = (input.nextReviewAt ?? '').trim();
+      if (!cq || !isValidDateStr(reviewDate)) return false;
+      const target = get().nodes.find(n => n.id === nodeId);
+      if (!target || !(target.quizzes ?? []).some(x => x.id === quizId)) return false;
+      if ((target.quizzes ?? []).some(x => x.id !== quizId && x.q.trim() === cq && (x.a ?? '').trim() === ca)) return false;
+      commit({
+        nodes: get().nodes.map(n => n.id === nodeId
+          ? {
+            ...n,
+            quizzes: (n.quizzes ?? []).map(q => q.id === quizId
+              ? { ...q, q: cq, a: ca, nextReviewAt: reviewDate, intervalDays: Math.max(0, daysUntil(reviewDate) || 0) }
+              : q),
+          }
+          : n),
+      });
+      return true;
+    },
+
+    scheduleNodeQuiz: (nodeId, quizId, nextReviewAt) => {
+      const reviewDate = (nextReviewAt ?? '').trim();
+      if (!isValidDateStr(reviewDate)) return false;
+      const target = get().nodes.find(n => n.id === nodeId);
+      if (!target || !(target.quizzes ?? []).some(x => x.id === quizId)) return false;
+      commit({
+        nodes: get().nodes.map(n => n.id === nodeId
+          ? {
+            ...n,
+            quizzes: (n.quizzes ?? []).map(q => q.id === quizId
+              ? { ...q, nextReviewAt: reviewDate, intervalDays: Math.max(0, daysUntil(reviewDate) || 0) }
+              : q),
+          }
+          : n),
       });
       return true;
     },

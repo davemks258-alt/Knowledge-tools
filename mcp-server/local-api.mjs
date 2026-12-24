@@ -21,7 +21,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const PORT = Number(process.env.KNO_PORT || 4177);
 const HOST = process.env.KNO_HOST || '127.0.0.1';
 const TOKEN = process.env.KNO_API_TOKEN || '';

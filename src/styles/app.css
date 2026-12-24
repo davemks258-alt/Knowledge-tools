@@ -770,19 +770,40 @@ body.glow-on .card:hover::before { opacity: 1; }
 .nav-order-actions { display: flex; gap: 4px; flex-shrink: 0; }
 .nav-order-actions .btn { min-height: 28px; padding: 0 7px; }
 
-.confirm-bg { z-index: 300; }
+.confirm-bg { z-index: 300; background: var(--overlay); backdrop-filter: var(--overlay-blur); -webkit-backdrop-filter: var(--overlay-blur); }
 .confirm-modal { max-width: 470px; padding: 20px; border-width: var(--bw); position: relative; }
-.confirm-modal.danger { border-top: 5px solid var(--sem-danger); }
+.confirm-modal:not(.danger) { border-top: 5px solid var(--brand); }
+.confirm-modal.danger { border-top: 5px solid var(--confirm-danger); }
 .confirm-head { display: flex; align-items: flex-start; gap: 10px; margin-bottom: 12px; }
 .confirm-icon {
   width: 42px; height: 42px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center;
   background: var(--brand); color: var(--brand-ink); border: var(--bw) solid var(--border); border-radius: var(--radius);
 }
-.confirm-modal.danger .confirm-icon { background: var(--sem-danger); color: #fff; }
+.confirm-eyebrow { color: var(--brand); font-size: 11px; font-weight: 800; letter-spacing: 1px; }
+.confirm-modal.danger .confirm-eyebrow { color: var(--confirm-danger); }
+.confirm-modal.danger .confirm-icon { background: var(--confirm-danger); color: var(--confirm-danger-ink); border-color: var(--confirm-danger); }
 .confirm-message { font-size: 15px; font-weight: 700; line-height: 1.75; overflow-wrap: anywhere; }
-.confirm-detail { font-size: 12.5px; line-height: 1.8; color: var(--ink-2); margin-top: 10px; }
+.confirm-detail { font-size: 12.5px; line-height: 1.8; color: var(--ink-2); margin-top: 10px; border-left: 3px solid var(--brand); }
+.confirm-modal.danger .confirm-detail { border-left-color: var(--confirm-danger); }
+.confirm-accept-default { background: var(--brand); color: var(--brand-ink); }
+.confirm-accept-danger { background: var(--confirm-danger); color: var(--confirm-danger-ink); border-color: var(--confirm-danger); }
 .confirm-actions { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
 .confirm-hint { margin-top: 8px; text-align: right; line-height: 1.7; }
+
+/* Confirm dialog follows the active theme's radius/border/shadow, plus a distinct flavor per theme. */
+[data-theme="pixel"] .confirm-modal {
+  box-shadow: inset -3px -3px 0 rgba(74, 50, 34, 0.10), inset 3px 3px 0 rgba(255, 255, 255, 0.5), var(--shadow);
+}
+[data-theme="pixel"] .confirm-icon, [data-theme="pixel"] .confirm-accept { box-shadow: var(--shadow-sm); }
+[data-theme="starmap"] .confirm-modal {
+  background-image: radial-gradient(circle at 92% 0%, rgba(56, 189, 248, 0.14), transparent 44%);
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(56, 189, 248, 0.18), 0 0 34px rgba(56, 189, 248, 0.09);
+}
+[data-theme="starmap"] .confirm-icon { box-shadow: 0 0 18px rgba(56, 189, 248, 0.28); }
+[data-theme="starmap"] .confirm-modal.danger .confirm-icon { box-shadow: 0 0 20px rgba(251, 113, 133, 0.30); }
+[data-theme="paper"] .confirm-modal { border-left: 4px solid var(--brand); box-shadow: 0 16px 40px rgba(39, 35, 31, 0.16); }
+[data-theme="paper"] .confirm-modal.danger { border-left-color: var(--confirm-danger); }
+[data-theme="paper"] .confirm-icon { border-radius: 50%; }
 
 .related-manage-bar {
   padding: 10px 14px 11px; background: var(--surface-2); border-bottom: var(--bw) solid var(--border);
@@ -847,4 +868,22 @@ body.glow-on .card:hover::before { opacity: 1; }
 @media (max-width: 520px) {
   .empty-onboarding { flex-direction: column; }
   .update-result-head { flex-wrap: wrap; }
+}
+
+/* ================= v0.8.1 · review editing / scheduling ================= */
+.review-quiz-manage { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--border-soft); }
+.review-schedule-list { display: flex; flex-direction: column; gap: 8px; }
+.review-schedule-row {
+  display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; flex-wrap: wrap;
+  background: var(--surface-2); border: 1px solid var(--border-soft); border-radius: var(--radius); padding: 10px 12px;
+}
+.review-schedule-main { flex: 1; min-width: 220px; }
+.review-schedule-q { margin-top: 6px; font-size: 13.5px; font-weight: 600; overflow-wrap: anywhere; line-height: 1.65; }
+.quiz-editor-schedule { border: 1px solid var(--border-soft); }
+.quiz-editor-error {
+  padding: 8px 11px; border: 1px solid var(--confirm-danger); border-left: 4px solid var(--confirm-danger);
+  background: var(--surface-2); color: var(--ink); border-radius: var(--radius); font-size: 12.5px; line-height: 1.7;
+}
+@media (max-width: 520px) {
+  .review-schedule-row { flex-direction: column; align-items: stretch; }
 }

@@ -14,6 +14,11 @@
   --sem-info-bg: rgba(29, 94, 150, 0.12);
   --sem-danger: #B42318;
   --sem-danger-bg: rgba(180, 35, 24, 0.11);
+  /* Confirm dialog uses theme-specific accents/overlay so destructive dialogs also follow the active theme. */
+  --overlay: rgba(0, 0, 0, 0.48);
+  --overlay-blur: none;
+  --confirm-danger: #B42318;
+  --confirm-danger-ink: #FFFFFF;
 }
 
 [data-theme="constructivism"] {
@@ -37,6 +42,10 @@
   --heat-0: #E2DACB; --heat-1: #9DC5B1; --heat-2: #5BA382; --heat-3: #2E7D5B; --heat-4: #185139;
   --title-font: var(--font-serif);
   --theme-stripe: linear-gradient(90deg, #C83226 0 18%, #1C1A18 18% 100%);
+  --overlay: rgba(25, 19, 14, 0.55);
+  --overlay-blur: none;
+  --confirm-danger: #C83226;
+  --confirm-danger-ink: #FFFDF8;
 }
 
 [data-theme="pixel"] {
@@ -61,6 +70,10 @@
   --title-font: var(--font-sans);
   --theme-stripe: repeating-linear-gradient(90deg, #3D7A47 0 24px, #D99B26 24px 48px, #C86D44 48px 72px);
   --font-sans: "PingFang SC", "Microsoft YaHei", ui-monospace, "Courier New", monospace;
+  --overlay: rgba(55, 35, 18, 0.50);
+  --overlay-blur: blur(1px);
+  --confirm-danger: #B4532A;
+  --confirm-danger-ink: #FFF9EE;
 }
 
 [data-theme="starmap"] {
@@ -88,6 +101,10 @@
   --heat-0: #182334; --heat-1: #16405B; --heat-2: #1A6B8F; --heat-3: #2298C4; --heat-4: #38BDF8;
   --title-font: var(--font-sans);
   --theme-stripe: linear-gradient(90deg, #38BDF8, #818CF8);
+  --overlay: rgba(3, 7, 15, 0.72);
+  --overlay-blur: blur(3px);
+  --confirm-danger: #FB7185;
+  --confirm-danger-ink: #1A0B12;
 }
 
 [data-theme="paper"] {
@@ -111,4 +128,8 @@
   --heat-0: #E8E2D6; --heat-1: #BED6CC; --heat-2: #86B3A1; --heat-3: #4E8671; --heat-4: #2F5D50;
   --title-font: var(--font-serif);
   --theme-stripe: linear-gradient(90deg, #2F5D50, #8A9A8B);
+  --overlay: rgba(44, 38, 30, 0.30);
+  --overlay-blur: blur(2px);
+  --confirm-danger: #9C4A3C;
+  --confirm-danger-ink: #FFFDF9;
 }

@@ -19,7 +19,7 @@ import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
 
-const VERSION = '0.8.0';
+const VERSION = '0.8.1';
 const DB_PATH = process.env.KNO_DB_PATH
   || path.join(process.env.APPDATA || path.join(os.homedir(), '.local/share'), 'com.knoos.desktop', 'kno_os.db');
 

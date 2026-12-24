@@ -7,7 +7,7 @@
 - **不自动下载、不自动运行安装包、不静默安装、不需要签名私钥、不需要 GitHub Token**；
 - 下载后由用户自己运行安装包。安装会覆盖程序文件，但不会清空 `%APPDATA%\com.knoos.desktop` 里的学习数据库。
 
-> 当前 0.8.0 **发行安装包已内置默认更新仓库 `davemks258-alt/Knowledge-tools`**（构建时通过 `VITE_UPDATE_REPO` 写入）。打开「个人中心 → 应用更新」时输入框已自动填好该仓库，直接点「检查更新」即可，不需要手填；用户仍可改成其他公开仓库（保存过 `prefs.updateRepo` 时以保存值为准）。源码在不设置该环境变量构建时默认值为空。
+> 当前 0.8.1 **发行安装包已内置默认更新仓库 `davemks258-alt/Knowledge-tools`**（构建时通过 `VITE_UPDATE_REPO` 写入）。打开「个人中心 → 应用更新」时输入框已自动填好该仓库，直接点「检查更新」即可，不需要手填；用户仍可改成其他公开仓库（保存过 `prefs.updateRepo` 时以保存值为准）。源码在不设置该环境变量构建时默认值为空。
 
 ## 一、准备公开 GitHub 仓库
 
@@ -26,7 +26,7 @@ pnpm run build
 pnpm exec tauri build --bundles nsis
 ```
 
-产物在 `src-tauri/target/release/bundle/nsis/`，形如 `KNO-OS_0.8.0_x64-setup.exe`。
+产物在 `src-tauri/target/release/bundle/nsis/`，形如 `KNO-OS_0.8.1_x64-setup.exe`。
 
 ### 把更新仓库固化为默认值（推荐在仓库建好后做一次）
 
@@ -38,7 +38,7 @@ pnpm run build
 pnpm exec tauri build --bundles nsis
 ```
 
-这样其他用户打开安装包就自带默认仓库，不需要手动填写。当前 0.8.0 发行安装包就是用 `$env:VITE_UPDATE_REPO = 'davemks258-alt/Knowledge-tools'` 构建的，所以更新页默认已预填该仓库。以后换仓库或发新版时，把上面的示例换成你的 `owner/repo` 后重新构建即可。
+这样其他用户打开安装包就自带默认仓库，不需要手动填写。当前 0.8.1 发行安装包就是用 `$env:VITE_UPDATE_REPO = 'davemks258-alt/Knowledge-tools'` 构建的，所以更新页默认已预填该仓库。以后换仓库或发新版时，把上面的示例换成你的 `owner/repo` 后重新构建即可。
 
 ## 三、发布一个 GitHub Release
 
@@ -75,4 +75,4 @@ pnpm exec tauri build --bundles nsis
 - **GitHub API 暂时限流（403/429）** → 等一会儿再试，或直接点「打开 GitHub Releases 页面」下载。
 - **无法连接 GitHub** → 检查网络/代理，或手动打开 `https://github.com/owner/repo/releases`。
 - **发现新版本但下载按钮是 .msi 或其它附件** → 应用会自动选一个主安装包，并在“发布页附件”列出全部文件；也可以点「打开 GitHub 发布页」自己选正确的 Windows x64 安装包。
-- **给别人的安装包不想带默认仓库** → 不要在构建环境里设置 `VITE_UPDATE_REPO`；这样更新页会默认空白，用户/发行说明里告知仓库 `owner/repo` 即可，或确认仓库后再重新构建并固化默认值。当前正式 0.8.0 发行包选择内置 `davemks258-alt/Knowledge-tools`。
+- **给别人的安装包不想带默认仓库** → 不要在构建环境里设置 `VITE_UPDATE_REPO`；这样更新页会默认空白，用户/发行说明里告知仓库 `owner/repo` 即可，或确认仓库后再重新构建并固化默认值。当前正式 0.8.1 发行包选择内置 `davemks258-alt/Knowledge-tools`。

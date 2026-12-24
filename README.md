@@ -2,7 +2,8 @@
 
 一个 Windows 本机优先（local-first）的个人学习与知识管理桌面应用：把阅读、摘录、知识图、专注待办、间隔复习、AI 学伴和复盘放进一个工作台。学习数据默认只保存在你自己的电脑上。
 
-当前版本：**0.8.0**
+当前版本：**0.8.0**  
+发行版下载：[Releases · v0.8.0](https://github.com/davemks258-alt/Knowledge-tools/releases/latest)
 
 ![全新空白起点](docs/screenshots/0.8-blank-start.png)
 ![完整番茄钟](docs/screenshots/0.7-focus.png)
@@ -30,10 +31,11 @@
 
 ## 对 0.7.x 用户的更新说明（0.8.0）
 
-- **应用更新检查**：个人中心 →「应用更新」。当前发布包**没有预设更新仓库**；填写 GitHub 公开仓库的 `owner/repo`（或粘贴 `https://github.com/owner/repo`）后点「检查更新」即可。检查会读取该仓库最新的公开 Release，显示新版本号、说明、附件与下载按钮。
+- **应用更新检查**：个人中心 →「应用更新」。**0.8.0 发行安装包已内置默认更新仓库 `davemks258-alt/Knowledge-tools`**；打开更新页时输入框已经自动填好，直接点「检查更新」即可，不需要手填。检查会读取该仓库最新的公开 Release，显示新版本号、说明、附件与下载按钮。
   - **只检查并打开 GitHub 发布页/下载链接，不会在后台自动下载、运行或安装安装包，也不会改你的数据。**
   - 只支持公开仓库；GitHub 匿名 API 限制约 60 次/小时/IP。遇到 404/403/429 或网络问题会给出中文错误与「打开 GitHub Releases 页面」兜底。
-  - 发布者可把自己的仓库写进构建时环境变量 `VITE_UPDATE_REPO=owner/repo`，让安装包自带默认仓库（本项目当前发行包有意留空，保持干净）。
+  - 也可以在输入框改填其他公开仓库 `owner/repo`（或粘贴 `https://github.com/owner/repo`）；点「检查更新」会把它保存在本机 `prefs.updateRepo`，下次以保存值为准。要恢复本项目的默认仓库，填回 `davemks258-alt/Knowledge-tools` 即可。
+  - 发布者/源码构建：更新页默认值来自构建时环境变量 `VITE_UPDATE_REPO=owner/repo`；本项目源码不设置该变量时默认值为空，当前 0.8.0 发行安装包是用 `VITE_UPDATE_REPO=davemks258-alt/Knowledge-tools` 构建的。换仓库或发新版时按 `RELEASE.md` 重新设置后构建即可。
 - 更完整的发布与更新说明见 [RELEASE.md](RELEASE.md)。
 
 ## 从源码运行 / 开发

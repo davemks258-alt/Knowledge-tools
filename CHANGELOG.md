@@ -4,7 +4,7 @@
 
 - 全新安装（无旧数据库）：只带默认主题/偏好，不预置任何学习数据；中枢显示「全新空白起点」引导，可自行新建或按需「载入示例数据」。已有用户升级继续读取旧数据库，不清库。
 - 桌面端初始状态不再读取 WebView 的 localStorage 缓存（SQLite 为唯一数据源），避免残留缓存被带入全新数据库。
-- 新增「个人中心 → 应用更新」（第 5 个分页）：可配置公开 GitHub 仓库 `owner/repo`，读取最新 Release 的版本/说明/附件；有新版本时提供打开 GitHub 发布页、下载安装包快捷按钮；只打开系统默认浏览器，不自动下载/安装/改数据。支持构建时 `VITE_UPDATE_REPO` 固化默认仓库（当前发行包不预设仓库）。
+- 新增「个人中心 → 应用更新」（第 5 个分页）：可配置公开 GitHub 仓库 `owner/repo`，读取最新 Release 的版本/说明/附件；有新版本时提供打开 GitHub 发布页、下载安装包快捷按钮；只打开系统默认浏览器，不自动下载/安装/改数据。支持构建时 `VITE_UPDATE_REPO` 固化默认仓库；**最终 0.8.0 发行安装包已内置默认仓库 `davemks258-alt/Knowledge-tools`**，打开更新页输入框已预填该仓库，直接点检查即可；也可改成其他公开仓库（源码不设置该变量时默认值为空）。
 - 新增 Rust 命令 `fetch_github_latest_release`（reqwest，GitHub API，中文错误）与 `open_external_link`（仅允许 github.com https 链接，交给系统浏览器）。无新增 npm/Cargo 依赖。
 - 版本 0.8.0；PWA 缓存 `kno-mobile-v0.8.0`。新增 `RELEASE.md` 发布说明。
 

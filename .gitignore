@@ -1,0 +1,25 @@
+# Dependencies / build output
+node_modules/
+dist/
+src-tauri/target/
+*.log
+
+# Local editor / OS
+*.local
+.DS_Store
+
+# Local data, databases and secrets — NEVER commit these
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+kno_os.db*
+files/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.jks
+*.keystore

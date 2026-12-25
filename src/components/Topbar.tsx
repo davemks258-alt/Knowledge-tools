@@ -11,6 +11,7 @@ import { fmtSec } from '../lib/format';
 import { FOCUS_MODE_LABELS } from '../lib/pomo';
 import { resolveNavOrder } from '../lib/nav';
 import { Icon } from './Icon';
+import { VoiceDock } from './VoiceDock';
 import { NavOrderDialog } from './NavOrderDialog';
 
 interface NavItem {
@@ -155,6 +156,7 @@ export function Topbar({
       </div>
 
       <div className="top-tools">
+        <VoiceDock />
         <button type="button" className="save-status" onClick={onOpenProfile} title="本地保存状态 · 点击查看备份">
           <span className="save-dot" />
           <span className="txt">已保存 {lastSavedAt}</span>

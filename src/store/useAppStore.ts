@@ -6,6 +6,8 @@ import type {
   Excerpt,
   FocusLog,
   KnowledgeMap,
+  KnowledgeContainer,
+  KnowledgeImage,
   KnowledgeMapTheme,
   KnowledgeNode,
   NodeQuiz,
@@ -33,6 +35,7 @@ import {
   nextMapColor,
 } from '../lib/knowledgeMaps';
 import { toast } from './toastStore';
+import { KNOWLEDGE_WORLD_W, KNOWLEDGE_WORLD_H, KNOWLEDGE_WORLD_PAD } from '../lib/knowledgeCanvas';
 import {
   getMainDb,
   getStorageLayout,
@@ -66,6 +69,9 @@ function pickData(state: AppData): AppData {
     activeMapId: state.activeMapId,
     notes: state.notes,
     nodes: state.nodes,
+    containers: state.containers ?? [],
+    knowledgeImages: state.knowledgeImages ?? [],
+    junctionOffsets: state.junctionOffsets ?? {},
     excerpts: state.excerpts,
     tasks: state.tasks,
     reflections: state.reflections,
@@ -106,6 +112,33 @@ function normalizeLoaded(raw: Partial<AppData>): AppData {
       ...n,
       mapId: typeof n.mapId === 'string' && mapIds.has(n.mapId) ? n.mapId : firstMapId,
     })),
+    containers: (Array.isArray(raw.containers) ? raw.containers : [])
+      .filter(c => c && typeof c.id === 'string' && typeof c.mapId === 'string' && mapIds.has(c.mapId))
+      .map(c => ({
+        id: c.id, mapId: c.mapId, title: (typeof c.title === 'string' && c.title.trim() ? c.title.trim() : '分组').slice(0, 60),
+        parentId: null, // only one level of group boxes: flatten any legacy nested group to top level
+        collapsed: Boolean(c.collapsed),
+        nodeIds: Array.isArray(c.nodeIds) ? c.nodeIds.filter((id: unknown): id is string => typeof id === 'string') : [],
+        x: Number.isFinite(c.x) ? Math.round(c.x as number) : undefined,
+        y: Number.isFinite(c.y) ? Math.round(c.y as number) : undefined,
+        body: typeof c.body === 'string' ? c.body : '',
+        width: Number.isFinite(c.width) ? Math.min(900, Math.max(240, Math.round(c.width as number))) : undefined,
+        height: Number.isFinite(c.height) ? Math.min(700, Math.max(150, Math.round(c.height as number))) : undefined,
+      })),
+    knowledgeImages: (Array.isArray(raw.knowledgeImages) ? raw.knowledgeImages : [])
+      .filter(i => i && typeof i.id === 'string' && typeof i.mapId === 'string' && mapIds.has(i.mapId) && typeof i.hash === 'string')
+      .map((i, idx) => ({
+        id: i.id, mapId: i.mapId, title: (typeof i.title === 'string' && i.title.trim() ? i.title.trim() : '图片').slice(0, 60),
+        fileName: typeof i.fileName === 'string' ? i.fileName : '', mime: typeof i.mime === 'string' ? i.mime : 'image/png', hash: i.hash,
+        x: Number.isFinite(i.x) ? i.x : 300 + (idx % 3) * 300, y: Number.isFinite(i.y) ? i.y : 340,
+        width: Math.min(640, Math.max(120, Number.isFinite(i.width) ? i.width : 280)), height: Math.min(480, Math.max(80, Number.isFinite(i.height) ? i.height : 180)),
+        linkedNodeIds: Array.isArray(i.linkedNodeIds) ? i.linkedNodeIds.filter((x: unknown): x is string => typeof x === 'string') : [],
+      })),
+    junctionOffsets: Object.fromEntries(
+      Object.entries(raw.junctionOffsets && typeof raw.junctionOffsets === 'object' ? raw.junctionOffsets : {})
+        .filter(([, v]) => v && Number.isFinite(v.x) && Number.isFinite(v.y))
+        .map(([id, v]) => [id, { x: Math.round(v.x), y: Math.round(v.y) }]),
+    ),
     excerpts: Array.isArray(raw.excerpts) ? raw.excerpts : seed.excerpts,
     tasks: Array.isArray(raw.tasks) ? raw.tasks : seed.tasks,
     reflections: Array.isArray(raw.reflections) ? raw.reflections : seed.reflections,
@@ -148,9 +181,10 @@ function makeNode(title: string, nodes: KnowledgeNode[], overrides: Partial<Know
     tags: ['待填充'],
     prereqs: [],
     related: [],
-    sources: [],
-    quizzes: [],
-    focusMin: 0,
+  sources: [],
+  quizzes: [],
+  unlockRule: 'all',
+  focusMin: 0,
     x: 240 + (index % 3) * 185,
     y: 70 + (index % 4) * 105,
     ...overrides,
@@ -176,7 +210,9 @@ function recomputeUnlocks(nodes: KnowledgeNode[]): { nodes: KnowledgeNode[]; unl
       if (n.mapId) changed.add(n.mapId);
       return { ...n, status: 'available' as NodeStatus };
     }
-    if (n.prereqs.every(pid => map.get(pid)?.mapId === n.mapId && map.get(pid)?.status === 'mastered')) {
+    const isMastered = (pid: string) => map.get(pid)?.mapId === n.mapId && map.get(pid)?.status === 'mastered';
+    const satisfied = n.unlockRule === 'any' ? n.prereqs.some(isMastered) : n.prereqs.every(isMastered);
+    if (satisfied) {
       unlocked.push(n.title);
       if (n.mapId) changed.add(n.mapId);
       return { ...n, status: 'available' as NodeStatus };
@@ -222,8 +258,8 @@ interface AppActions {
   noteToTask: (id: string) => string | null;
   noteToNode: (id: string) => string | null;
   // Excerpts
-  addExcerpt: (input: Pick<Excerpt, 'quote' | 'paraphrase' | 'sourceTitle' | 'locator' | 'nodeId' | 'sourceId'>) => string;
-  updateExcerpt: (id: string, patch: Partial<Pick<Excerpt, 'quote' | 'paraphrase' | 'sourceTitle' | 'locator' | 'nodeId' | 'sourceId'>>) => void;
+  addExcerpt: (input: Pick<Excerpt, 'quote' | 'paraphrase' | 'sourceTitle' | 'locator' | 'nodeId' | 'sourceId'> & { showParaphrase?: boolean }) => string;
+  updateExcerpt: (id: string, patch: Partial<Pick<Excerpt, 'quote' | 'paraphrase' | 'showParaphrase' | 'sourceTitle' | 'locator' | 'nodeId' | 'sourceId'>>) => void;
   deleteExcerpt: (id: string) => string | null;
   // Trash
   restoreTrash: (trashId: string) => void;
@@ -240,10 +276,28 @@ interface AppActions {
   addNode: (input: { title: string; type: NodeType; status: NodeStatus; tags?: string[] }) => string | null;
   updateNode: (id: string, patch: Partial<Pick<KnowledgeNode, 'title' | 'type' | 'summary' | 'tags' | 'sources'>>) => void;
   moveNode: (id: string, x: number, y: number) => void;
+  moveNodes: (positions: Array<{ id: string; x: number; y: number }>) => void;
+  addKnowledgeContainer: (title: string, parentId?: string | null) => string | null;
+  renameKnowledgeContainer: (id: string, title: string) => void;
+  toggleKnowledgeContainerCollapsed: (id: string) => void;
+  deleteKnowledgeContainer: (id: string) => void;
+  moveKnowledgeContainer: (id: string, x: number, y: number) => void;
+  resizeKnowledgeContainer: (id: string, width: number, height: number) => void;
+  setKnowledgeContainerBody: (id: string, body: string) => void;
+  assignNodeToContainer: (nodeId: string, containerId: string | null) => void;
+  addKnowledgeImage: (input: { title: string; fileName: string; mime: string; hash: string; width?: number; height?: number }) => string | null;
+  moveKnowledgeImage: (id: string, x: number, y: number) => void;
+  resizeKnowledgeImage: (id: string, width: number, height: number) => void;
+  setJunctionOffset: (nodeId: string, dx: number, dy: number) => void;
+  resetJunctionOffset: (nodeId: string) => void;
+  toggleImageNodeLink: (imageId: string, nodeId: string) => void;
+  deleteKnowledgeImage: (id: string) => void;
   deleteNode: (id: string) => void;
   setNodeStatus: (id: string, status: NodeStatus, extSourceCount?: number) => { unverified: boolean };
+  setNodeUnlockRule: (id: string, rule: 'all' | 'any') => void;
   addPrereq: (targetId: string, prereqId: string) => boolean;
   removePrereq: (targetId: string, prereqId: string) => void;
+  setPrereqNote: (targetId: string, prereqId: string, note: string) => boolean;
   toggleRelated: (idA: string, idB: string) => void;
   addNodeSource: (nodeId: string, title: string, ref?: string) => void;
   removeNodeSource: (nodeId: string, index: number) => void;
@@ -382,7 +436,7 @@ export const useAppStore = create<AppStore>((set, get) => {
         activeMapId = remaining[0].id;
         selectedNodeId = fresh.nodes.find(n => n.mapId === activeMapId)?.id ?? null;
       }
-      commit({ knowledgeMaps: remaining, activeMapId, selectedNodeId });
+      commit({ knowledgeMaps: remaining, activeMapId, selectedNodeId, containers: (fresh.containers ?? []).filter(c => c.mapId !== id), knowledgeImages: (fresh.knowledgeImages ?? []).filter(i => i.mapId !== id) });
       return { ok: true };
     },
 
@@ -412,15 +466,16 @@ export const useAppStore = create<AppStore>((set, get) => {
 
       const latest = get();
       const movedNodes = latest.nodes.map(n => {
-        if (n.id === nodeId) return { ...n, mapId: targetMapId, prereqs: [], related: [] };
+        if (n.id === nodeId) return { ...n, mapId: targetMapId, prereqs: [], related: [], edgeNotes: {} };
         if (n.prereqs.includes(nodeId) || n.related.includes(nodeId)) {
-          return { ...n, prereqs: n.prereqs.filter(p => p !== nodeId), related: n.related.filter(r => r !== nodeId) };
+          const edgeNotes = { ...(n.edgeNotes ?? {}) }; delete edgeNotes[nodeId];
+          return { ...n, prereqs: n.prereqs.filter(p => p !== nodeId), related: n.related.filter(r => r !== nodeId), edgeNotes };
         }
         return n;
       });
       const { nodes } = recomputeUnlocks(movedNodes);
       // In multi-map-v1, moveNodeToMapOnDisk already persisted both map files safely.
-      commit({ nodes, selectedNodeId: nodeId }, getStorageLayout() === 'multi-map-v1' ? [] : [fromMap.id, toMap.id]);
+      commit({ nodes, selectedNodeId: nodeId, containers: (latest.containers ?? []).map(c => ({ ...c, nodeIds: c.nodeIds.filter(x => x !== nodeId) })), knowledgeImages: (latest.knowledgeImages ?? []).map(i => ({ ...i, linkedNodeIds: i.linkedNodeIds.filter(x => x !== nodeId) })), junctionOffsets: Object.fromEntries(Object.entries(latest.junctionOffsets ?? {}).filter(([k]) => k !== nodeId)) }, getStorageLayout() === 'multi-map-v1' ? [] : [fromMap.id, toMap.id]);
       return { ok: true, removedEdges };
     },
 
@@ -474,7 +529,7 @@ export const useAppStore = create<AppStore>((set, get) => {
     },
 
     addExcerpt: (input) => {
-      const excerpt: Excerpt = { ...input, id: uid('ex'), tags: ['摘录'], date: dateStr(0) };
+      const excerpt: Excerpt = { ...input, id: uid('ex'), showParaphrase: input.showParaphrase !== false, tags: ['摘录'], date: dateStr(0) };
       const activeMapId = get().activeMapId;
       const { nodes, created } = ensureWikiNodes(get().nodes, input.paraphrase, activeMapId);
       commit({ excerpts: [excerpt, ...get().excerpts], nodes }, created.length ? [activeMapId] : []);
@@ -523,11 +578,11 @@ export const useAppStore = create<AppStore>((set, get) => {
       const tasks = get().tasks;
       const nextOrder = tasks.reduce((max, t) => Math.max(max, t.order), -1) + 1;
       const task: Task = {
-        id: uid('t'), title, tag: input.tag?.trim() || '学习',
-        est: Math.min(50, Math.max(1, Math.round(Number(input.est) || 1))),
+        id: uid('t'), title, tag: input.tag?.trim() || '',
+        est: input.est ? Math.min(50, Math.max(1, Math.round(Number(input.est) || 0))) : 0,
         donePomo: 0,
-        duration: Math.min(240, Math.max(1, Math.round(Number(input.duration) || 25))),
-        done: false, priority: input.priority ?? 'med', nodeId: input.nodeId ?? '', order: nextOrder,
+        duration: input.duration ? Math.min(240, Math.max(1, Math.round(Number(input.duration) || 0))) : 0,
+        done: false, priority: input.priority ?? '', nodeId: input.nodeId ?? '', order: nextOrder,
       };
       commit({ tasks: [...tasks, task] });
       return task.id;
@@ -536,9 +591,9 @@ export const useAppStore = create<AppStore>((set, get) => {
     updateTask: (id, patch) => {
       const clean: Partial<Task> = { ...patch };
       if (typeof clean.title === 'string') clean.title = clean.title.trim();
-      if (typeof clean.tag === 'string') clean.tag = clean.tag.trim() || '学习';
-      if (typeof clean.est === 'number') clean.est = Math.min(50, Math.max(1, Math.round(clean.est)));
-      if (typeof clean.duration === 'number') clean.duration = Math.min(240, Math.max(1, Math.round(clean.duration)));
+      if (typeof clean.tag === 'string') clean.tag = clean.tag.trim();
+      if (typeof clean.est === 'number') clean.est = clean.est > 0 ? Math.min(50, Math.max(1, Math.round(clean.est))) : 0;
+      if (typeof clean.duration === 'number') clean.duration = clean.duration > 0 ? Math.min(240, Math.max(1, Math.round(clean.duration))) : 0;
       if (typeof clean.donePomo === 'number') clean.donePomo = Math.max(0, Math.round(clean.donePomo));
       if (typeof clean.order === 'number') clean.order = Math.round(clean.order);
       commit({ tasks: get().tasks.map(t => t.id === id ? { ...t, ...clean } : t) });
@@ -603,19 +658,147 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit({ nodes: get().nodes.map(n => n.id === id ? { ...n, x: safeX, y: safeY } : n) }, mapIdOfNode(id));
     },
 
+    moveNodes: (positions) => {
+      const posMap = new globalThis.Map(positions.map(p => [p.id, p]));
+      const dirty = new globalThis.Set<string>();
+      const nodes = get().nodes.map(n => {
+        const p = posMap.get(n.id);
+        if (!p) return n;
+        if (n.mapId) dirty.add(n.mapId);
+        return { ...n, x: Math.max(10, Math.round(p.x)), y: Math.max(10, Math.round(p.y)) };
+      });
+      commit({ nodes }, Array.from(dirty));
+    },
+
+    addKnowledgeContainer: (title, parentId = null) => {
+      const clean = title.trim().slice(0, 60);
+      if (!clean) return null;
+      if (parentId) return null; // nested group boxes are no longer supported: only group box + node box
+      const activeMapId = get().activeMapId;
+      const containers = get().containers ?? [];
+      const sameMapCount = containers.filter(c => c.mapId === activeMapId).length;
+      const container: KnowledgeContainer = { id: uid('grp'), mapId: activeMapId, title: clean, parentId: null, collapsed: false, nodeIds: [], x: 720 + (sameMapCount % 3) * 380, y: 420 + Math.floor((sameMapCount % 9) / 3) * 270, body: '', width: 260, height: 44 };
+      commit({ containers: [...containers, container] });
+      return container.id;
+    },
+
+    renameKnowledgeContainer: (id, title) => {
+      const clean = title.trim().slice(0, 60);
+      if (!clean) return;
+      commit({ containers: (get().containers ?? []).map(c => c.id === id ? { ...c, title: clean } : c) });
+    },
+
+    toggleKnowledgeContainerCollapsed: (id) => {
+      commit({ containers: (get().containers ?? []).map(c => c.id === id ? { ...c, collapsed: !c.collapsed } : c) });
+    },
+
+    deleteKnowledgeContainer: (id) => {
+      const containers = get().containers ?? [];
+      const target = containers.find(c => c.id === id);
+      if (!target) return;
+      // Nodes stay untouched (become ungrouped); child containers move up one level.
+      commit({
+        containers: containers.filter(c => c.id !== id)
+          .map(c => c.parentId === id ? { ...c, parentId: target.parentId ?? null } : c),
+      });
+    },
+
+    moveKnowledgeContainer: (id, x, y) => {
+      commit({ containers: (get().containers ?? []).map(c => c.id === id ? { ...c, x: Math.min(KNOWLEDGE_WORLD_W - 100, Math.max(10, Math.round(x))), y: Math.min(KNOWLEDGE_WORLD_H - 140, Math.max(10, Math.round(y))) } : c) });
+    },
+
+    resizeKnowledgeContainer: (id, width, height) => {
+      const w = Math.min(900, Math.max(240, Math.round(width)));
+      const h = Math.min(700, Math.max(150, Math.round(height)));
+      commit({ containers: (get().containers ?? []).map(c => c.id === id ? { ...c, width: w, height: h } : c) });
+    },
+
+    setKnowledgeContainerBody: (id, body) => {
+      const text = body.slice(0, 2000);
+      commit({ containers: (get().containers ?? []).map(c => c.id === id ? { ...c, body: text } : c) });
+    },
+
+    assignNodeToContainer: (nodeId, containerId) => {
+      const state = get();
+      const node = state.nodes.find(n => n.id === nodeId);
+      if (!node) return;
+      const containers = state.containers ?? [];
+      const target = containerId ? containers.find(c => c.id === containerId) : null;
+      if (containerId && (!target || target.mapId !== node.mapId)) return;
+      const next = containers.map(c => ({ ...c, nodeIds: c.nodeIds.filter(id => id !== nodeId) }));
+      if (target) next.find(c => c.id === target.id)!.nodeIds.push(nodeId);
+      commit({ containers: next });
+    },
+
+    addKnowledgeImage: (input) => {
+      const activeMapId = get().activeMapId;
+      const images = get().knowledgeImages ?? [];
+      const clean = input.title.trim().slice(0, 60) || '图片';
+      if (!input.hash || !/^[a-f0-9]{64}$/i.test(input.hash)) return null;
+      const sameMapCount = images.filter(i => i.mapId === activeMapId).length;
+      const img: KnowledgeImage = {
+        id: uid('img'), mapId: activeMapId, title: clean, fileName: input.fileName.slice(0, 160),
+        mime: input.mime.startsWith('image/') ? input.mime : 'image/png', hash: input.hash,
+        x: 300 + (sameMapCount % 3) * 300, y: 340 + Math.floor((sameMapCount % 6) / 3) * 170,
+        width: input.width ?? 280, height: input.height ?? 180, linkedNodeIds: [],
+      };
+      commit({ knowledgeImages: [...images, img] });
+      return img.id;
+    },
+
+    moveKnowledgeImage: (id, x, y) => {
+      commit({ knowledgeImages: (get().knowledgeImages ?? []).map(i => i.id === id ? { ...i, x: Math.max(10, Math.round(x)), y: Math.max(10, Math.round(y)) } : i) });
+    },
+
+    resizeKnowledgeImage: (id, width, height) => {
+      const w = Math.min(640, Math.max(120, Math.round(width)));
+      const h = Math.min(480, Math.max(80, Math.round(height)));
+      commit({ knowledgeImages: (get().knowledgeImages ?? []).map(i => i.id === id ? { ...i, width: w, height: h } : i) });
+    },
+
+    setJunctionOffset: (nodeId, dx, dy) => {
+      const node = get().nodes.find(n => n.id === nodeId);
+      if (!node) return;
+      const baseX = node.x - 44, baseY = node.y + 34;
+      const finalX = Math.min(KNOWLEDGE_WORLD_W - KNOWLEDGE_WORLD_PAD, Math.max(KNOWLEDGE_WORLD_PAD, Math.round(baseX + dx)));
+      const finalY = Math.min(KNOWLEDGE_WORLD_H - KNOWLEDGE_WORLD_PAD, Math.max(KNOWLEDGE_WORLD_PAD, Math.round(baseY + dy)));
+      commit({ junctionOffsets: { ...(get().junctionOffsets ?? {}), [nodeId]: { x: finalX - baseX, y: finalY - baseY } } });
+    },
+
+    resetJunctionOffset: (nodeId) => {
+      const next = { ...(get().junctionOffsets ?? {}) };
+      if (!(nodeId in next)) return;
+      delete next[nodeId];
+      commit({ junctionOffsets: next });
+    },
+
+    toggleImageNodeLink: (imageId, nodeId) => {
+      const state = get();
+      const img = (state.knowledgeImages ?? []).find(i => i.id === imageId);
+      const node = state.nodes.find(n => n.id === nodeId);
+      if (!img || !node || node.mapId !== img.mapId) return;
+      const has = img.linkedNodeIds.includes(nodeId);
+      commit({ knowledgeImages: (state.knowledgeImages ?? []).map(i => i.id === imageId ? { ...i, linkedNodeIds: has ? i.linkedNodeIds.filter(x => x !== nodeId) : [...i.linkedNodeIds, nodeId] } : i) });
+    },
+
+    deleteKnowledgeImage: (id) => {
+      commit({ knowledgeImages: (get().knowledgeImages ?? []).filter(i => i.id !== id) });
+    },
+
     deleteNode: (id) => {
       const removedMap = mapIdOfNode(id);
       const nodes = get().nodes
         .filter(n => n.id !== id)
         .map(n => ({
-          ...n,
-          prereqs: n.prereqs.filter(p => p !== id),
-          related: n.related.filter(r => r !== id),
+        ...n,
+        prereqs: n.prereqs.filter(p => p !== id),
+        related: n.related.filter(r => r !== id),
+        edgeNotes: Object.fromEntries(Object.entries(n.edgeNotes ?? {}).filter(([k]) => k !== id)),
         }));
       const selectedNodeId = get().selectedNodeId === id
         ? (nodes.find(n => n.mapId === get().activeMapId)?.id ?? null)
         : get().selectedNodeId;
-      commit({ nodes, selectedNodeId }, removedMap);
+      commit({ nodes, selectedNodeId, containers: (get().containers ?? []).map(c => ({ ...c, nodeIds: c.nodeIds.filter(x => x !== id) })), knowledgeImages: (get().knowledgeImages ?? []).map(i => ({ ...i, linkedNodeIds: i.linkedNodeIds.filter(x => x !== id) })), junctionOffsets: Object.fromEntries(Object.entries(get().junctionOffsets ?? {}).filter(([k]) => k !== id)) }, removedMap);
     },
 
     setNodeStatus: (id, status, extSourceCount = 0) => {
@@ -634,6 +817,16 @@ export const useAppStore = create<AppStore>((set, get) => {
       commit({ nodes }, dirty);
       if (unlocked.length) toast(`已自动解锁：${unlocked.join('、')}`);
       return { unverified };
+    },
+
+    setNodeUnlockRule: (id, rule) => {
+      const target = get().nodes.find(n => n.id === id);
+      if (!target) return;
+      const updated = get().nodes.map(n => n.id === id ? { ...n, unlockRule: rule } : n);
+      const { nodes, unlocked, changedMapIds } = recomputeUnlocks(updated);
+      const dirty = Array.from(new Set([...(target.mapId ? [target.mapId] : []), ...changedMapIds]));
+      commit({ nodes }, dirty);
+      if (unlocked.length) toast(`已自动解锁：${unlocked.join('、')}`);
     },
 
     addPrereq: (targetId, prereqId) => {
@@ -661,9 +854,23 @@ export const useAppStore = create<AppStore>((set, get) => {
 
     removePrereq: (targetId, prereqId) => {
       commit(
-        { nodes: get().nodes.map(n => n.id === targetId ? { ...n, prereqs: n.prereqs.filter(p => p !== prereqId) } : n) },
+        { nodes: get().nodes.map(n => {
+          if (n.id !== targetId) return n;
+          const edgeNotes = { ...(n.edgeNotes ?? {}) }; delete edgeNotes[prereqId];
+          return { ...n, prereqs: n.prereqs.filter(p => p !== prereqId), edgeNotes };
+        }) },
         mapIdOfNode(targetId),
       );
+    },
+
+    setPrereqNote: (targetId, prereqId, note) => {
+      const target = get().nodes.find(n => n.id === targetId);
+      if (!target || !target.prereqs.includes(prereqId)) return false;
+      const clean = Array.from(note.replace(/[\u0000-\u001f\u007f]/g, ' ').trim()).slice(0, 80).join('');
+      const edgeNotes = { ...(target.edgeNotes ?? {}) };
+      if (clean) edgeNotes[prereqId] = clean; else delete edgeNotes[prereqId];
+      commit({ nodes: get().nodes.map(n => n.id === targetId ? { ...n, edgeNotes } : n) }, mapIdOfNode(targetId));
+      return true;
     },
 
     toggleRelated: (idA, idB) => {
@@ -818,12 +1025,37 @@ export const useAppStore = create<AppStore>((set, get) => {
       let nodes = [...get().nodes];
       let created = 0;
       const activeMapId = get().activeMapId;
+      const maxDepth = Math.max(0, ...items.map(i => i.depth));
+      const useGroups = maxDepth >= 1; // only top-level headings become group boxes; no nested groups
+      let containers = [...(get().containers ?? [])].map(c => ({ ...c, nodeIds: [...c.nodeIds] }));
+      let createdContainers = 0;
+      const ensureContainer = (title: string) => {
+        let c = containers.find(x => x.mapId === activeMapId && !x.parentId && x.title.toLowerCase() === title.toLowerCase());
+        if (!c) {
+          const idx = containers.filter(x => x.mapId === activeMapId).length;
+          c = { id: uid('grp'), mapId: activeMapId, title: title.trim().slice(0, 60), parentId: null, collapsed: false, nodeIds: [], x: 720 + (idx % 3) * 380, y: 420 + Math.floor((idx % 9) / 3) * 270, width: 260, height: 44, body: '' };
+          containers.push(c); createdContainers++;
+        }
+        return c;
+      };
       const findByTitle = (t: string) => nodes.find(n => n.mapId === activeMapId && n.title.toLowerCase() === t.toLowerCase());
+      const stackIdx: number[] = [];
+      const containerForItem = new globalThis.Map<number, string | null>();
+      const nodeForItem = new globalThis.Map<number, KnowledgeNode>();
       items.forEach((it, idx) => {
+        while (stackIdx.length && items[stackIdx[stackIdx.length - 1]].depth >= it.depth) stackIdx.pop();
+        const parentIdx = stackIdx.length ? stackIdx[stackIdx.length - 1] : -1;
+        let targetCid: string | null = parentIdx >= 0 ? (containerForItem.get(parentIdx) ?? null) : null;
+        if (useGroups && it.depth === 0) {
+          const c = ensureContainer(it.title);
+          containerForItem.set(idx, c.id);
+          stackIdx.push(idx);
+          return;
+        }
         let node = findByTitle(it.title);
         if (!node) {
           node = makeNode(it.title, nodes, {
-            status: it.depth === 0 ? 'available' : 'locked',
+            status: it.depth === (useGroups ? 1 : 0) ? 'available' : 'locked',
             tags: ['路线导入'],
             x: 80 + it.depth * 225,
             y: 64 + (idx % 6) * 98,
@@ -831,15 +1063,24 @@ export const useAppStore = create<AppStore>((set, get) => {
           nodes.push(node);
           created++;
         }
-        if (it.parent) {
-          const parent = findByTitle(it.parent);
-          if (parent && parent.id !== node.id && !node.prereqs.includes(parent.id) && !hasPath(nodes, node.id, parent.id)) {
-            nodes = nodes.map(n => n.id === node!.id ? { ...n, prereqs: [...n.prereqs, parent.id] } : n);
+        if (targetCid) {
+          const target = containers.find(c => c.id === targetCid);
+          if (target && !target.nodeIds.includes(node.id)) target.nodeIds.push(node.id);
+        }
+        nodeForItem.set(idx, node);
+        containerForItem.set(idx, targetCid);
+        // 只有父级也是概念节点时才建立前置线；父级是视觉分组时不产生伪节点前置。
+        const parentNode = parentIdx >= 0 ? nodeForItem.get(parentIdx) : undefined;
+        if (parentNode) {
+          if (parentNode.id !== node.id && !node.prereqs.includes(parentNode.id) && !hasPath(nodes, node.id, parentNode.id)) {
+            nodes = nodes.map(n => n.id === node!.id ? { ...n, prereqs: [...n.prereqs, parentNode.id] } : n);
           }
         }
+        stackIdx.push(idx);
       });
       const unlockedRes = recomputeUnlocks(nodes);
-      commit({ nodes: unlockedRes.nodes }, [activeMapId]);
+      commit({ nodes: unlockedRes.nodes, containers }, [activeMapId]);
+      if (createdContainers > 0) toast(`已自动建立 ${createdContainers} 个分组容器`);
       return created;
     },
 

@@ -16,8 +16,8 @@ import type { PomoConfig, Task } from '../types';
 type FocusTab = 'todos' | 'calendar' | 'heatmap';
 type TaskSort = 'order' | 'priority' | 'tag' | 'duration';
 
-const PRIORITY_LABEL: Record<Task['priority'], string> = { high: '高优先级', med: '中优先级', low: '低优先级' };
-const PRIORITY_RANK: Record<Task['priority'], number> = { high: 0, med: 1, low: 2 };
+const PRIORITY_LABEL: Record<Task['priority'], string> = { high: '高优先级', med: '中优先级', low: '低优先级', '': '' };
+const PRIORITY_RANK: Record<Task['priority'], number> = { high: 0, med: 1, low: 2, '': 3 };
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
 
 function pad2(n: number): string {
@@ -33,7 +33,7 @@ interface TaskForm {
   nodeId: string;
 }
 
-const EMPTY_FORM: TaskForm = { title: '', tag: '学习', est: '1', duration: '25', priority: 'med', nodeId: '' };
+const EMPTY_FORM: TaskForm = { title: '', tag: '', est: '', duration: '', priority: '', nodeId: '' };
 
 export function FocusPage() {
   const tasks = useAppStore(s => s.tasks);
@@ -66,7 +66,7 @@ export function FocusPage() {
   const [sort, setSort] = useState<TaskSort>('order');
   const [tagFilter, setTagFilter] = useState('all');
   const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState<TaskForm>(() => ({ ...EMPTY_FORM, duration: String(resolvePomoConfig(prefs.pomo).focusMin) }));
+  const [form, setForm] = useState<TaskForm>(() => ({ ...EMPTY_FORM }));
   const [sessionNote, setSessionNote] = useState('');
   const [monthOffset, setMonthOffset] = useState(0);
   const [selectedDate, setSelectedDate] = useState(dateStr(0));
@@ -138,17 +138,11 @@ export function FocusPage() {
     if (tagFilter !== 'all' && !tags.includes(tagFilter)) setTagFilter('all');
   }, [tags, tagFilter]);
 
-  useEffect(() => {
-    setForm(prev => (editingId ? prev : { ...prev, duration: String(config.focusMin) }));
-    // only follow config default when NOT editing a task
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config.focusMin]);
-
   const updatePomo = (patch: Partial<PomoConfig>) => setPref('pomo', { ...config, ...patch });
 
   const resetForm = () => {
     setEditingId(null);
-    setForm({ ...EMPTY_FORM, tag: form.tag || '学习', duration: String(config.focusMin), priority: 'med', nodeId: '' });
+    setForm({ ...EMPTY_FORM });
   };
 
   const saveTask = () => {
@@ -156,9 +150,9 @@ export function FocusPage() {
     if (!title) { toast('请填写任务名称', { tone: 'danger' }); return; }
     const payload = {
       title,
-      tag: form.tag.trim() || '学习',
-      est: Math.min(50, Math.max(1, Number(form.est) || 1)),
-      duration: Math.min(240, Math.max(1, Number(form.duration) || config.focusMin)),
+      tag: form.tag.trim(),
+      est: form.est.trim() && Number(form.est) > 0 ? Math.min(50, Math.max(1, Math.round(Number(form.est)))) : 0,
+      duration: form.duration.trim() && Number(form.duration) > 0 ? Math.min(240, Math.max(1, Math.round(Number(form.duration)))) : 0,
       priority: form.priority,
       nodeId: form.nodeId,
     };
@@ -171,7 +165,7 @@ export function FocusPage() {
       toast('已添加待办');
     }
     setEditingId(null);
-    setForm({ ...EMPTY_FORM, duration: String(config.focusMin) });
+    setForm({ ...EMPTY_FORM });
   };
 
   const startEdit = (task: Task) => {
@@ -281,7 +275,7 @@ export function FocusPage() {
         id="pomo-session-note"
         className="input"
         style={{ marginTop: 10 }}
-        placeholder="这一轮的一句话收获（完成后记入专注记录，可留空）"
+      placeholder="这一轮的一句话收获（可选）"
         value={sessionNote}
         onChange={e => setSessionNote(e.target.value)}
         aria-label="这一轮的一句话收获"
@@ -330,9 +324,7 @@ export function FocusPage() {
         <div>
           <div className="eyebrow">专注 · 番茄工作法</div>
           <h1 className="t-title">番茄钟</h1>
-          <div className="t-meta" style={{ maxWidth: '65ch', marginTop: 4 }}>
-            待办清单、专注计时、日历时间轴和数据热力图都在这里；待办可绑定知识节点，专注结束会把投入时长累计到该节点。
-          </div>
+          <div className="t-meta" style={{ maxWidth: '65ch', marginTop: 4 }}>待办、专注计时、时间轴和热力图都在这里。</div>
         </div>
         <div className="page-head-actions">
           <button type="button" className="btn btn-brand" onClick={() => { setTab('todos'); setEditingId(null); }}>
@@ -365,9 +357,6 @@ export function FocusPage() {
             </button>
           ))}
 
-          <div className="section-inset t-cap" style={{ marginTop: 16, lineHeight: 1.8 }}>
-            提示：待办可绑定知识节点；专注结束在「完成」时自动累计该节点投入时长，并把这轮「一句话收获」记入专注记录。未完成的待办会保留在清单里。
-          </div>
         </aside>
 
         <div className="pomo-main">
@@ -405,20 +394,23 @@ export function FocusPage() {
                   </div>
                   <div className="pomo-form-grid">
                     <label className="field-lbl">分类标签
-                      <input id="task-tag-input" className="input" list="task-tag-suggestions" placeholder="学习 / AI / 设计…"
+                      <input id="task-tag-input" className="input" list="task-tag-suggestions" placeholder="可选，如 学习 / AI / 设计"
                         value={form.tag} onChange={e => setForm({ ...form, tag: e.target.value })} />
                     </label>
-                    <label className="field-lbl">预计循环(轮)
-                      <input id="task-est-input" className="input" type="number" min={1} max={50} value={form.est}
+                    <label className="field-lbl">预计轮数（可选）
+                      <input id="task-est-input" className="input" type="number" min={1} max={50} placeholder="留空 = 不设轮数"
+                        value={form.est}
                         onChange={e => setForm({ ...form, est: e.target.value })} />
                     </label>
-                    <label className="field-lbl">单次时长(分)
-                      <input id="task-duration-input" className="input" type="number" min={1} max={240} value={form.duration}
+                    <label className="field-lbl">单次时长（分钟，可选）
+                      <input id="task-duration-input" className="input" type="number" min={1} max={240} placeholder="留空 = 用默认时长"
+                        value={form.duration}
                         onChange={e => setForm({ ...form, duration: e.target.value })} />
                     </label>
                     <label className="field-lbl">优先级
                       <select id="task-priority-input" className="select" value={form.priority}
                         onChange={e => setForm({ ...form, priority: e.target.value as Task['priority'] })}>
+                        <option value="">不设置</option>
                         <option value="high">高优先级</option>
                         <option value="med">中优先级</option>
                         <option value="low">低优先级</option>
@@ -440,9 +432,6 @@ export function FocusPage() {
                       <button type="button" className="btn btn-sm btn-quiet" onClick={resetForm}>取消修改</button>
                     </div>
                   )}
-                  <div className="t-cap" style={{ marginTop: 6 }}>
-                    选「排序：优先级 / 标签 / 时长」只是临时查看；上移/下移需在手动顺序且无标签筛选时使用。
-                  </div>
                 </div>
 
                 <div className="pomo-task-list">
@@ -455,9 +444,11 @@ export function FocusPage() {
                         <div className="pomo-task-body">
                           <div className="pomo-task-title">{task.title}</div>
                           <div className="row-wrap pomo-task-badges">
-                            <span className={`pill pomo-priority-${task.priority}`}>{PRIORITY_LABEL[task.priority]}</span>
-                            <span className="pill">{task.tag}</span>
-                            <span className="t-cap">循环 {Math.min(task.donePomo, task.est)}/{task.est} 轮 · {task.duration} 分</span>
+                            {task.priority && <span className={`pill pomo-priority-${task.priority}`}>{PRIORITY_LABEL[task.priority]}</span>}
+                            {task.tag && <span className="pill">{task.tag}</span>}
+                            {task.est > 0 && <span className="t-cap">循环 {Math.min(task.donePomo, task.est)}/{task.est} 轮</span>}
+                            {task.duration > 0 && <span className="t-cap">{task.duration} 分</span>}
+                            {task.est <= 0 && task.donePomo > 0 && <span className="t-cap">已专注 {task.donePomo} 轮</span>}
                             {node && (
                               <button type="button" className="pill pill-info" style={{ border: 'none', cursor: 'pointer' }}
                                 onClick={() => jumpToNode(node.id)} title="打开知识节点">

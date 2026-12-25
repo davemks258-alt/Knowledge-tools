@@ -1,5 +1,6 @@
 mod migrations;
 mod map_storage;
+mod voice;
 
 use map_storage::*;
 
@@ -340,7 +341,14 @@ pub fn run() {
             read_stored_bytes,
             ai_chat_completion,
             fetch_github_latest_release,
-            open_external_link
+            open_external_link,
+            voice::voice_pack_status,
+            voice::voice_pack_install_zip,
+            voice::voice_pack_download_install,
+            voice::voice_pack_set_enabled,
+            voice::voice_pack_uninstall,
+            voice::voice_transcribe,
+            voice::voice_start_win_h
         ])
         .run(tauri::generate_context!())
         .expect("error while building tauri application");

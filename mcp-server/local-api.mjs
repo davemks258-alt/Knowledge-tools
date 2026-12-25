@@ -18,7 +18,7 @@ import {
   searchKnowledgeAndNodes,
 } from './map-store.mjs';
 
-const VERSION = '0.10.0';
+const VERSION = '1.0.0';
 const PORT = Number(process.env.KNO_PORT || 4177);
 const HOST = process.env.KNO_HOST || '127.0.0.1';
 const TOKEN = process.env.KNO_API_TOKEN || '';

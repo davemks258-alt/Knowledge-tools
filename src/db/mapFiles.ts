@@ -16,7 +16,7 @@ export const MIGRATION_REPORT_KEY = 'storage_migration_report';
 export const MIGRATION_BACKUP_KEY = 'storage_migration_backup_path';
 export const MIGRATION_AT_KEY = 'storage_migration_at';
 export const PENDING_MOVE_KEY = 'pending_node_move';
-const MAP_SCHEMA_VERSION = '1';
+const MAP_SCHEMA_VERSION = '3';
 
 const NODE_TYPES: NodeType[] = ['concept', 'skill', 'fact', 'doubt'];
 const NODE_STATUSES: NodeStatus[] = ['locked', 'available', 'learning', 'mastered', 'review'];
@@ -139,9 +139,19 @@ async function ensureMapSchema(db: Database): Promise<void> {
     y REAL NOT NULL DEFAULT 100,
     manual_unverified INTEGER NOT NULL DEFAULT 0,
     focus_min INTEGER NOT NULL DEFAULT 0,
+    unlock_rule TEXT NOT NULL DEFAULT 'all',
+    edge_notes_json TEXT NOT NULL DEFAULT '{}',
     created_at TEXT NOT NULL,
     updated_at TEXT NOT NULL
   );`);
+  // v1 map files did not have unlock_rule: add it idempotently (old nodes default to all).
+  const nodeCols = await db.select<Array<{ name: string }>>('PRAGMA table_info(nodes)');
+  if (!nodeCols.some(c => c.name === 'unlock_rule')) {
+    await db.execute("ALTER TABLE nodes ADD COLUMN unlock_rule TEXT NOT NULL DEFAULT 'all';");
+  }
+  if (!nodeCols.some(c => c.name === 'edge_notes_json')) {
+    await db.execute("ALTER TABLE nodes ADD COLUMN edge_notes_json TEXT NOT NULL DEFAULT '{}';");
+  }
   await db.execute(`CREATE TABLE IF NOT EXISTS node_links (
     id TEXT PRIMARY KEY,
     from_id TEXT NOT NULL REFERENCES nodes(id) ON DELETE CASCADE,
@@ -212,18 +222,20 @@ export async function updateMapMetaFile(map: KnowledgeMap): Promise<void> {
 async function upsertMapNode(db: Database, node: KnowledgeNode, now: string): Promise<void> {
   await db.execute(`INSERT INTO nodes (
     id, title, node_type, status, summary, tags_json, sources_json, quizzes_json,
-    x, y, manual_unverified, focus_min, created_at, updated_at
-  ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)
+    x, y, manual_unverified, focus_min, unlock_rule, edge_notes_json, created_at, updated_at
+  ) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)
   ON CONFLICT(id) DO UPDATE SET
     title = excluded.title, node_type = excluded.node_type, status = excluded.status,
     summary = excluded.summary, tags_json = excluded.tags_json, sources_json = excluded.sources_json,
     quizzes_json = excluded.quizzes_json, x = excluded.x, y = excluded.y,
-    manual_unverified = excluded.manual_unverified, focus_min = excluded.focus_min, updated_at = excluded.updated_at`,
+    manual_unverified = excluded.manual_unverified, focus_min = excluded.focus_min,
+    unlock_rule = excluded.unlock_rule, edge_notes_json = excluded.edge_notes_json, updated_at = excluded.updated_at`,
   [
     node.id, node.title, node.type, node.status, node.summary ?? '',
     JSON.stringify(node.tags ?? []), JSON.stringify(node.sources ?? []), JSON.stringify(node.quizzes ?? []),
     Number.isFinite(node.x) ? node.x : 100, Number.isFinite(node.y) ? node.y : 100,
-    node.manualUnverified ? 1 : 0, Math.max(0, Math.round(node.focusMin ?? 0)), now, now,
+    node.manualUnverified ? 1 : 0, Math.max(0, Math.round(node.focusMin ?? 0)),
+    node.unlockRule === 'any' ? 'any' : 'all', JSON.stringify(node.edgeNotes ?? {}), now, now,
   ]);
 }
 
@@ -298,6 +310,8 @@ export async function readMapContentsFromDb(db: Database, mapId: string): Promis
       prereqs: Array.from(prereqMap.get(id) ?? []), related: Array.from(relatedMap.get(id) ?? []), sources,
       x: num(r.x, 100), y: num(r.y, 100), manualUnverified: Boolean(r.manual_unverified),
       quizzes, focusMin: Math.max(0, Math.round(num(r.focus_min, 0))),
+      unlockRule: r.unlock_rule === 'any' ? 'any' : 'all',
+      edgeNotes: parseJson<Record<string, string>>(r.edge_notes_json, {}),
     };
   });
   return { meta, nodes, linkCount: linkRows.length, quizCount };

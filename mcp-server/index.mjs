@@ -22,7 +22,7 @@ import {
   searchKnowledgeAndNodes,
 } from './map-store.mjs';
 
-const VERSION = '0.10.0';
+const VERSION = '1.0.0';
 const DB_PATH = process.env.KNO_DB_PATH
   || path.join(process.env.APPDATA || path.join(os.homedir(), '.local/share'), 'com.knoos.desktop', 'kno_os.db');
 

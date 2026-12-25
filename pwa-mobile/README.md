@@ -23,6 +23,6 @@
 
 ## 本机测试
 
-可以用任意静态服务器（用 Node 24 或 Python 自带）启动后，用 Chrome/Edge 无头模式或真机访问。静态页没有构建步骤。
+可以用任意静态服务器（Node 24 的 DSH 路径或 Python 自带）启动后，用 Chrome/Edge 无头模式或真机访问。静态页没有构建步骤。
 
 > 注意：`pwa-mobile` 的跨源 API 请求带 `Authorization` 时会触发预检；`local-api.mjs` 的 `OPTIONS`（无需令牌）已返回 CORS 头以及 `Access-Control-Allow-Private-Network: true`。如果 PWA 用 HTTPS、API 用 HTTP 局域网 IP，浏览器会拦截混合内容（Mixed Content），这种部署请给 API 套 HTTPS 反代，或改用 Tailscale HTTPS 地址。

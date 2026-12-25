@@ -17,6 +17,8 @@ import {
 } from '../db/library';
 import { chapterLocator, parseLocator, pdfLocator, prettyLocator } from '../lib/locator';
 import { Icon } from './Icon';
+import { RichTextEditor } from './RichTextEditor';
+import { RichText } from '../lib/richText';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = pdfWorkerUrl;
 
@@ -133,6 +135,7 @@ function ReaderExcerptModal({ sourceId, sourceTitle, draft, onClose }: { sourceI
   const addExcerpt = useAppStore(s => s.addExcerpt);
   const [quote, setQuote] = useState(draft.quote);
   const [paraphrase, setParaphrase] = useState('');
+  const [showParaphrase, setShowParaphrase] = useState(true);
   const [nodeId, setNodeId] = useState('');
   const [error, setError] = useState('');
   const save = () => {
@@ -141,7 +144,7 @@ function ReaderExcerptModal({ sourceId, sourceTitle, draft, onClose }: { sourceI
       return;
     }
     addExcerpt({
-      quote: quote.trim(), paraphrase: paraphrase.trim(), sourceTitle, locator: draft.locator, nodeId, sourceId,
+      quote: quote.trim(), paraphrase: paraphrase.trim(), showParaphrase, sourceTitle, locator: draft.locator, nodeId, sourceId,
     });
     onClose();
   };
@@ -160,9 +163,15 @@ function ReaderExcerptModal({ sourceId, sourceTitle, draft, onClose }: { sourceI
           <label className="field-lbl">原文摘录
             <textarea id="reader-excerpt-quote" className="textarea" value={quote} onChange={e => setQuote(e.target.value)} />
           </label>
-          <label className="field-lbl">我的转述（支持 [[双链]]，会检查知识节点）
-            <textarea id="reader-excerpt-paraphrase" className="textarea" style={{ minHeight: 70 }} placeholder="用自己的话讲一遍：这段话到底在说什么？" value={paraphrase} onChange={e => setParaphrase(e.target.value)} />
+          <label className="row" style={{ gap: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+            <input id="reader-excerpt-show-paraphrase" type="checkbox" checked={showParaphrase} onChange={e => setShowParaphrase(e.target.checked)} />
+            在卡片上显示「我的转述」栏
           </label>
+          {showParaphrase && (
+            <div className="field-lbl">我的转述（支持格式工具与 [[双链]]，会检查知识节点）
+              <RichTextEditor id="reader-excerpt-paraphrase" value={paraphrase} onChange={setParaphrase} minHeight={70} placeholder="用自己的话讲一遍：这段话到底在说什么？" />
+            </div>
+          )}
           <label className="field-lbl">挂到知识节点（摘录会成为该节点的出处证据）
             <select id="reader-excerpt-node" className="select" value={nodeId} onChange={e => setNodeId(e.target.value)}>
               <option value="">暂不关联</option>
@@ -685,7 +694,7 @@ export function BookReader({ source, initialLocator, onBack }: { source: Library
               <button key={ex.id} type="button" className="reader-excerpt-item" onClick={() => jumpToLocator(ex.locator)} title="回到摘录的原文位置">
                 <div className="between"><span className="pill pill-info">{prettyLocator(ex.locator) || '定位'}</span><span className="t-cap">回原文 ↗</span></div>
                 <blockquote>{ex.quote}</blockquote>
-                {ex.paraphrase && <div className="t-cap">转述：{ex.paraphrase}</div>}
+                {ex.paraphrase && ex.showParaphrase !== false && <div className="t-cap">转述：<RichText text={ex.paraphrase} /></div>}
                 {ex.nodeId && <div className="t-cap">关联：{nodes.find(n => n.id === ex.nodeId)?.title ?? '节点'}</div>}
               </button>
             ))}

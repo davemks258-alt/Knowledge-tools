@@ -3,6 +3,7 @@ import { X } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { toast } from '../store/toastStore';
 import { Icon } from './Icon';
+import { RichTextEditor } from './RichTextEditor';
 import type { Excerpt } from '../types';
 
 /** Shared by the Collect page and the global "+" chooser (new note / new excerpt). */
@@ -12,6 +13,7 @@ export function ExcerptDialog({ editing = null, onClose }: { editing?: Excerpt |
   const updateExcerpt = useAppStore(s => s.updateExcerpt);
   const [quote, setQuote] = useState(editing?.quote ?? '');
   const [paraphrase, setParaphrase] = useState(editing?.paraphrase ?? '');
+  const [showParaphrase, setShowParaphrase] = useState(editing?.showParaphrase !== false);
   const [sourceTitle, setSourceTitle] = useState(editing?.sourceTitle ?? '');
   const [locator, setLocator] = useState(editing?.locator ?? '');
   const [nodeId, setNodeId] = useState(editing?.nodeId ?? '');
@@ -26,6 +28,7 @@ export function ExcerptDialog({ editing = null, onClose }: { editing?: Excerpt |
       updateExcerpt(editing.id, {
         quote: quote.trim(),
         paraphrase: paraphrase.trim(),
+        showParaphrase,
         sourceTitle: sourceTitle.trim() || '未标出处',
         locator: locator.trim(),
         nodeId,
@@ -35,6 +38,7 @@ export function ExcerptDialog({ editing = null, onClose }: { editing?: Excerpt |
       addExcerpt({
         quote: quote.trim(),
         paraphrase: paraphrase.trim(),
+        showParaphrase,
         sourceTitle: sourceTitle.trim() || '未标出处',
         locator: locator.trim(),
         nodeId,
@@ -59,9 +63,17 @@ export function ExcerptDialog({ editing = null, onClose }: { editing?: Excerpt |
           <label className="field-lbl">原文摘录
             <textarea id="excerpt-quote" className="textarea" autoFocus placeholder="复制或划选书本 / 视频 / 对话中的原话…" value={quote} onChange={e => setQuote(e.target.value)} />
           </label>
-          <label className="field-lbl">我的转述（用自己的话消化，支持 [[自动建点]]）
-            <textarea id="excerpt-paraphrase" className="textarea" style={{ minHeight: 66 }} placeholder="这句话对我有什么启发？核心意思是什么？" value={paraphrase} onChange={e => setParaphrase(e.target.value)} />
+          <label className="row" style={{ gap: 8, fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>
+            <input id="excerpt-show-paraphrase" type="checkbox" checked={showParaphrase} onChange={e => setShowParaphrase(e.target.checked)} />
+            在卡片上显示「我的转述」栏
           </label>
+          {showParaphrase ? (
+            <div className="field-lbl">我的转述（支持粗体 / 斜体 / 颜色 / 字号 / 字体与 [[自动建点]]）
+              <RichTextEditor id="excerpt-paraphrase" value={paraphrase} onChange={setParaphrase} placeholder="这句话对我有什么启发？核心意思是什么？" />
+            </div>
+          ) : (
+            <div className="t-cap">已关闭「我的转述」栏；已写的内容会保留，不会显示在卡片上。</div>
+          )}
           <div className="grid-2" style={{ gap: 10 }}>
             <label className="field-lbl">出处标题
               <input id="excerpt-source" className="input" placeholder="如：设计中的几何秩序" value={sourceTitle} onChange={e => setSourceTitle(e.target.value)} />

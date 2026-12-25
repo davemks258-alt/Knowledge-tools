@@ -398,7 +398,7 @@ export function buildObsidianMarkdown(data: Pick<AppData, 'nodes' | 'excerpts' |
     const linked = ex.nodeId ? `[[${titleById.get(ex.nodeId) ?? ex.nodeId}]]` : '未关联';
     lines.push(`> ${ex.quote.replace(/\n/g, '\n> ')}`);
     lines.push('');
-    if (ex.paraphrase) lines.push(`**转述**：${ex.paraphrase}`);
+  if (ex.paraphrase && ex.showParaphrase !== false) lines.push(`**转述**：${ex.paraphrase}`);
     lines.push(`- 出处：${ex.sourceTitle}${ex.locator ? ` · ${ex.locator}` : ''} | 关联：${linked} | 日期：${ex.date}`);
     lines.push('');
   }

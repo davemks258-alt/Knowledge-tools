@@ -9,6 +9,7 @@ import { relDate } from '../lib/date';
 import { prettyLocator } from '../lib/locator';
 import { Icon } from '../components/Icon';
 import { WikiText } from '../lib/WikiText';
+import { RichText } from '../lib/richText';
 import { DialoguePanel } from '../components/DialoguePanel';
 import { ExcerptDialog } from '../components/ExcerptDialog';
 import { listDialogueCards } from '../db/dialogues';
@@ -104,7 +105,7 @@ export function Collect() {
   }, [notes, noteTagFilter, noteQuery]);
   const filteredExcerpts = useMemo(() => {
     const q = excerptQuery.trim().toLowerCase();
-    return excerpts.filter(e => !q || `${e.quote} ${e.paraphrase} ${e.sourceTitle}`.toLowerCase().includes(q));
+    return excerpts.filter(e => !q || `${e.quote} ${e.showParaphrase !== false ? e.paraphrase : ''} ${e.sourceTitle}`.toLowerCase().includes(q));
   }, [excerpts, excerptQuery]);
 
   const submitNote = () => {
@@ -248,7 +249,9 @@ export function Collect() {
                     <span className="t-cap mono">{relDate(ex.date)}</span>
                   </div>
                   <blockquote className="excerpt-quote"><WikiText text={ex.quote} onOpen={openWiki} /></blockquote>
-                  <div className="excerpt-body"><b>我的转述：</b><WikiText text={ex.paraphrase || '（待补充转述）'} onOpen={openWiki} /></div>
+                  {ex.showParaphrase !== false && ex.paraphrase.trim() && (
+                    <div className="excerpt-body"><b>我的转述：</b><RichText text={ex.paraphrase} onOpen={openWiki} /></div>
+                  )}
                   <div className="note-foot between">
                     {node ? (
                       <button type="button" className="btn btn-sm" onClick={() => { selectNode(node.id); setView('knowledge'); }}>

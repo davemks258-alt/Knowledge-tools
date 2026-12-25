@@ -190,7 +190,11 @@ export function Dashboard({
             <div key={t.id} className="todo-dash-item between">
               <div className="grow">
                 <div className="todo-dash-title">{t.title}</div>
-                <div className="todo-dash-meta">{t.tag} · 已完成 {t.donePomo}/{t.est} 轮 · {t.duration} 分钟</div>
+                {(t.tag || t.duration > 0 || t.est > 0 || t.donePomo > 0) && (
+                  <div className="todo-dash-meta">
+                    {[t.tag, t.duration > 0 ? `${t.duration} 分钟` : '', t.est > 0 ? `已完成 ${t.donePomo}/${t.est} 轮` : t.donePomo > 0 ? `已专注 ${t.donePomo} 轮` : ''].filter(Boolean).join(' · ')}
+                  </div>
+                )}
               </div>
               <button type="button" className="btn btn-sm btn-brand" onClick={() => onStartFocus(t.id, true)}>
                 <Icon icon={Play} size={13} /> 开始

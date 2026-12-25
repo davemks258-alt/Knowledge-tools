@@ -6,6 +6,8 @@ import type {
   Excerpt,
   FocusLog,
   KnowledgeMap,
+  KnowledgeContainer,
+  KnowledgeImage,
   KnowledgeNode,
   NodeStatus,
   NodeType,
@@ -211,7 +213,7 @@ function excerptRow(e: Excerpt, deletedAt: string | null, now: string, trashId?:
   return {
     id: e.id, type: 'excerpt', title: e.sourceTitle, body: e.quote,
     meta: {
-      paraphrase: e.paraphrase, sourceTitle: e.sourceTitle, locator: e.locator, nodeId: e.nodeId,
+      paraphrase: e.paraphrase, showParaphrase: e.showParaphrase !== false, sourceTitle: e.sourceTitle, locator: e.locator, nodeId: e.nodeId,
       sourceId: e.sourceId ?? '',
       tags: e.tags, date: e.date, ...(trashId ? { trashId } : {}),
     },
@@ -388,6 +390,9 @@ async function saveSharedSnapshot(
   await setSetting(db, 'knowledgeMaps', JSON.stringify(data.knowledgeMaps ?? []));
   await setSetting(db, 'activeMapId', data.activeMapId ?? '');
   await setSetting(db, 'lastSavedAt', data.lastSavedAt);
+  await setSetting(db, 'knowledgeContainers', JSON.stringify(data.containers ?? []));
+  await setSetting(db, 'knowledgeImages', JSON.stringify(data.knowledgeImages ?? []));
+  await setSetting(db, 'knowledgeJunctionOffsets', JSON.stringify(data.junctionOffsets ?? {}));
   if (!includeLegacyNodes) {
     await setSetting(db, STORAGE_LAYOUT_KEY, STORAGE_LAYOUT_MULTI);
   }
@@ -593,6 +598,8 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
         summary: String(r.body ?? ''),
         tags: arr(m.tags).map(String),
         prereqs: arr(m.prereqs).map(String),
+        unlockRule: m.unlockRule === 'any' ? 'any' : 'all',
+        edgeNotes: m.edgeNotes && typeof m.edgeNotes === 'object' ? m.edgeNotes : {},
         related: arr(m.related).map(String),
         sources: arr(m.sources).map((s: any) => typeof s === 'string' ? { title: s } : { title: str(s?.title), ref: str(s?.ref) }),
         x: num(m.x, 100), y: num(m.y, 100), manualUnverified: Boolean(m.manualUnverified),
@@ -610,7 +617,7 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
   const excerpts: Excerpt[] = excerptRows.map(r => {
     const m = parseJson<any>(r.meta_json, {});
     return {
-      id: String(r.id), quote: String(r.body ?? ''), paraphrase: str(m.paraphrase), sourceTitle: str(r.title, '未标出处'),
+      id: String(r.id), quote: String(r.body ?? ''), paraphrase: str(m.paraphrase), showParaphrase: m.showParaphrase !== false, sourceTitle: str(r.title, '未标出处'),
       locator: str(r.locator), nodeId: str(m.nodeId), sourceId: str(m.sourceId) || undefined, tags: parseJson<string[]>(r.tags_json, []), date: str(m.date, str(r.created_at).slice(0, 10)),
     };
   });
@@ -618,9 +625,9 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
   const tasks: Task[] = taskRows.map((r, i) => {
     const m = parseJson<any>(r.meta_json, {});
     return {
-      id: String(r.id), title: String(r.title ?? ''), tag: str(m.tag, '学习'), est: Math.max(1, num(m.est, 1)),
-      donePomo: Math.max(0, num(m.donePomo, 0)), duration: Math.max(1, num(m.duration, 25)), done: Boolean(m.done),
-      priority: ['high', 'med', 'low'].includes(m.priority) ? m.priority : 'med', nodeId: str(m.nodeId), order: num(m.order, i),
+      id: String(r.id), title: String(r.title ?? ''), tag: str(m.tag), est: Math.max(0, Math.round(num(m.est, 0))),
+      donePomo: Math.max(0, num(m.donePomo, 0)), duration: Math.max(0, Math.round(num(m.duration, 0))), done: Boolean(m.done),
+      priority: ['high', 'med', 'low'].includes(m.priority) ? m.priority : '', nodeId: str(m.nodeId), order: num(m.order, i),
     };
   });
 
@@ -645,7 +652,7 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
       return {
         id: trashId, kind: 'excerpt', deletedAt,
         item: {
-          id: String(r.id), quote: String(r.body ?? ''), paraphrase: str(m.paraphrase), sourceTitle: str(r.title, '未标出处'),
+        id: String(r.id), quote: String(r.body ?? ''), paraphrase: str(m.paraphrase), showParaphrase: m.showParaphrase !== false, sourceTitle: str(r.title, '未标出处'),
           locator: str(r.locator), nodeId: str(m.nodeId), sourceId: str(m.sourceId) || undefined, tags: parseJson<string[]>(r.tags_json, []), date: str(m.date),
         },
       };
@@ -653,8 +660,8 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
     return {
       id: trashId, kind: 'task', deletedAt,
       item: {
-        id: String(r.id), title: String(r.title ?? ''), tag: str(m.tag, '学习'), est: Math.max(1, num(m.est, 1)), donePomo: Math.max(0, num(m.donePomo, 0)),
-        duration: Math.max(1, num(m.duration, 25)), done: Boolean(m.done), priority: ['high', 'med', 'low'].includes(m.priority) ? m.priority : 'med', nodeId: str(m.nodeId), order: num(m.order, 0),
+        id: String(r.id), title: String(r.title ?? ''), tag: str(m.tag), est: Math.max(0, Math.round(num(m.est, 0))), donePomo: Math.max(0, num(m.donePomo, 0)),
+        duration: Math.max(0, Math.round(num(m.duration, 0))), done: Boolean(m.done), priority: ['high', 'med', 'low'].includes(m.priority) ? m.priority : '', nodeId: str(m.nodeId), order: num(m.order, 0),
       },
     };
   });
@@ -679,6 +686,9 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
     version: 1, theme, view, collectTab, selectedNodeId, prefs,
     knowledgeMaps,
     activeMapId,
+    containers: parseJson<KnowledgeContainer[]>(settings.get('knowledgeContainers'), []),
+    knowledgeImages: parseJson<KnowledgeImage[]>(settings.get('knowledgeImages'), []),
+    junctionOffsets: parseJson<Record<string, { x: number; y: number }>>(settings.get('knowledgeJunctionOffsets'), {}),
     notes, nodes, excerpts, tasks, reflections, doubts, focusLogs, trash,
     lastSavedAt: settings.get('lastSavedAt') || clockTime(),
   };

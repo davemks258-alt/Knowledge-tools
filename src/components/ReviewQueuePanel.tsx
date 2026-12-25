@@ -102,7 +102,7 @@ export function ReviewQueuePanel({ onAskAI }: { onAskAI: (nodeId: string) => voi
       <div className="between" style={{ flexWrap: 'wrap', gap: 10 }}>
         <div>
           <div className="t-card">今日待复习队列</div>
-          <div className="t-cap">答对自动拉长间隔（1 → 3 → 7 → 14 … 天，最长 60 天）；答错自动排回今天。题目和排期都可以在下面新增或编辑。</div>
+          <div className="t-cap">答对延长间隔，答错今天再来。</div>
         </div>
         <div className="row-wrap">
           <select id="review-map-filter" className="select" aria-label="按知识网筛选今日复习" style={{ width: 'auto', minHeight: 34, fontSize: 12 }} value={effectiveFilter} onChange={e => setMapFilter(e.target.value)}>
@@ -128,8 +128,8 @@ export function ReviewQueuePanel({ onAskAI }: { onAskAI: (nodeId: string) => voi
           {allQuizzes.length
             ? '今天没有到期的自测题；后续排期都列在下面的「全部题目与复习排期」里。'
             : nodes.length
-              ? '还没有自测题：点右上角「新增自测题」手动添加；也可以去 AI 学伴自动出题。'
-              : '知识图里还没有知识节点：先到「知识」页新建节点，再回来添加自测题。'}
+              ? '还没有自测题，点右上角新增。'
+              : '先去知识页新建节点。'}
         </div>
       )}
 
@@ -225,11 +225,11 @@ export function ReviewQueuePanel({ onAskAI }: { onAskAI: (nodeId: string) => voi
         <div className="card-head">
           <div>
             <div className="t-card">全部题目与复习排期（{visibleQuizzes.length}）</div>
-            <div className="t-cap" style={{ marginTop: 4 }}>按下次复习日期从早到晚排列。未到期的题目不会出现在上面的今日队列；点「编辑 / 改期」可以改题目、答案和日期。</div>
+            <div className="t-cap" style={{ marginTop: 4 }}>按下次复习日期从早到晚排列。</div>
           </div>
         </div>
         {!visibleQuizzes.length ? (
-          <div className="empty">还没有自测题；点上方「新增自测题」或给下面待补题的节点手动出题。</div>
+          <div className="empty">暂无自测题。</div>
         ) : (
           <div className="review-schedule-list">
             {visibleQuizzes.map(item => {
@@ -264,7 +264,7 @@ export function ReviewQueuePanel({ onAskAI }: { onAskAI: (nodeId: string) => voi
 
       {reviewNodes.length > 0 && (
         <section className="card">
-          <div className="card-head"><div className="t-card">处于「待复习」但还没有自测题的节点</div></div>
+          <div className="card-head"><div className="t-card">待补题的节点</div></div>
           {reviewNodes.map(n => (
             <div key={n.id} className="between section-inset" style={{ marginBottom: 8, flexWrap: 'wrap' }}>
               <span style={{ fontWeight: 600 }}>

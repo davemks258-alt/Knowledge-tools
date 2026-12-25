@@ -118,6 +118,8 @@ function readOneMapFile(filePath, mapInfo) {
         tags: Array.isArray(tags) ? tags : [],
         prereqs: Array.from(prereqMap.get(id) || []),
         related: Array.from(relatedMap.get(id) || []),
+        unlockRule: r.unlock_rule === 'any' ? 'any' : 'all',
+        edgeNotes: parseJson(r.edge_notes_json, {}),
         quizzes: Array.isArray(quizzes) ? quizzes.filter(q => q && typeof q === 'object') : [],
         updated_at: String(r.updated_at || ''),
       };
@@ -157,6 +159,8 @@ export function listAllNodes(mainDb, dbPath) {
         tags: Array.isArray(m.tags) ? m.tags : [],
         prereqs: Array.isArray(m.prereqs) ? m.prereqs.map(String) : [],
         related: Array.isArray(m.related) ? m.related.map(String) : [],
+        unlockRule: m.unlockRule === 'any' ? 'any' : 'all',
+        edgeNotes: m.edgeNotes && typeof m.edgeNotes === 'object' ? m.edgeNotes : {},
         quizzes: Array.isArray(m.quizzes) ? m.quizzes.filter(q => q && typeof q === 'object') : [],
         updated_at: String(r.updated_at || ''),
       };

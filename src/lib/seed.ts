@@ -18,6 +18,9 @@ export function createEmptyData(): AppData {
     activeMapId: DEFAULT_KNOWLEDGE_MAP_ID,
     lastSavedAt: clockTime(),
     nodes: [],
+    containers: [],
+    knowledgeImages: [],
+    junctionOffsets: {},
     notes: [],
     excerpts: [],
     tasks: [],
@@ -39,6 +42,9 @@ export function createSeedData(): AppData {
     prefs: { mouseGlow: true, animations: true, showDashHeatmap: false },
     knowledgeMaps: [sampleMap],
     activeMapId: sampleMap.id,
+    containers: [],
+    knowledgeImages: [],
+    junctionOffsets: {},
     lastSavedAt: clockTime(),
     nodes: ([
       {

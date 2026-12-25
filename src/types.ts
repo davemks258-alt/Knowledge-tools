@@ -71,6 +71,10 @@ export interface KnowledgeNode {
   tags: string[];
   prereqs: string[];
   related: string[];
+  /** How all prereqs unlock this node: all mastered (default) or any one mastered. */
+  unlockRule?: 'all' | 'any';
+  /** Optional short condition/formula annotation for each incoming prerequisite edge, keyed by prereq node id. Display only. */
+  edgeNotes?: Record<string, string>;
   sources: NodeSource[];
   x: number;
   y: number;
@@ -79,10 +83,44 @@ export interface KnowledgeNode {
   focusMin?: number;
 }
 
+/** Visual grouping container stored separately from learning nodes (never counted in mastery/reviews/MCP). */
+export interface KnowledgeContainer {
+  id: string;
+  mapId: string;
+  title: string;
+  parentId?: string | null;
+  collapsed?: boolean;
+  nodeIds: string[];
+  /** Position used only while this container is empty (non-empty boxes auto-fit their nodes). */
+  x?: number;
+  y?: number;
+  /** Editable directory-card note (group-level text area). */
+  body?: string;
+  width?: number;
+  height?: number;
+}
+
+/** Draggable image card on the knowledge graph. Visual object only; binary lives in app-data/files/<hash>. */
+export interface KnowledgeImage {
+  id: string;
+  mapId: string;
+  title: string;
+  fileName: string;
+  mime: string;
+  hash: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  linkedNodeIds: string[];
+}
+
 export interface Excerpt {
   id: string;
   quote: string;
   paraphrase: string;
+  /** Show the "我的转述" section on the excerpt card. Old excerpts default to true. */
+  showParaphrase?: boolean;
   sourceTitle: string;
   locator: string;
   nodeId: string;
@@ -100,7 +138,7 @@ export interface Task {
   donePomo: number;
   duration: number;
   done: boolean;
-  priority: 'high' | 'med' | 'low';
+  priority: 'high' | 'med' | 'low' | '';
   nodeId: string;
   order: number;
 }
@@ -151,6 +189,10 @@ export interface AppData {
   activeMapId: string;
   notes: Note[];
   nodes: KnowledgeNode[];
+  containers?: KnowledgeContainer[];
+  knowledgeImages?: KnowledgeImage[];
+  /** Per-node visual-only drag offsets for the prerequisite junction diamond. Keys are node ids. */
+  junctionOffsets?: Record<string, { x: number; y: number }>;
   excerpts: Excerpt[];
   tasks: Task[];
   reflections: Reflection[];

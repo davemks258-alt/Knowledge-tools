@@ -16,6 +16,7 @@ src-tauri/target/
 *.sqlite3
 kno_os.db*
 files/
+_diag/
 .env
 .env.*
 *.pem

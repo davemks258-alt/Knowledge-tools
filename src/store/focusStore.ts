@@ -35,7 +35,7 @@ function durationFor(mode: FocusMode, taskId: string | null): number {
   if (mode === 'short') return cfg.shortMin * 60;
   if (mode === 'long') return cfg.longMin * 60;
   const task = taskId ? app.tasks.find(t => t.id === taskId) : undefined;
-  return Math.max(1, task?.duration ?? cfg.focusMin) * 60;
+  return (task?.duration && task.duration > 0 ? task.duration : cfg.focusMin) * 60;
 }
 
 export const useFocusStore = create<FocusState>((set, get) => {

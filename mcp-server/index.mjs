@@ -4,13 +4,10 @@
  * Uses Node's built-in node:sqlite (Node 22.13+/24) so there is no native module to compile.
  *
  * Tools:
- *   - search_knowledge      read-only search
- *   - get_node_evidence     read-only node details + evidence
- *   - list_due_reviews      read-only due quizzes / review nodes
- *   - propose_graph_patch   ONLY appends to settings.pending_graph_patches; never edits the graph directly.
- *
- * stdout is reserved for JSON-RPC; diagnostics go to stderr.
- * DB path: KNO_DB_PATH or %APPDATA%\com.knoos.desktop\kno_os.db (Linux/macOS: ~/.local/share/...).
+ *   - search_knowledge      read-only search (shared items + all maps/*.db nodes)
+ *   - get_node_evidence     read-only node details + evidence from kno_os.db
+ *   - list_due_reviews      read-only due quizzes / review nodes across all maps
+ *   - propose_graph_patch   ONLY appends to settings.pending_graph_patches; never edits any map DB directly.
  */
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
@@ -18,8 +15,14 @@ import os from 'node:os';
 import path from 'node:path';
 import readline from 'node:readline';
 import crypto from 'node:crypto';
+import {
+  findNodeByKey,
+  isValidDateStr,
+  listAllNodes,
+  searchKnowledgeAndNodes,
+} from './map-store.mjs';
 
-const VERSION = '0.8.1';
+const VERSION = '0.10.0';
 const DB_PATH = process.env.KNO_DB_PATH
   || path.join(process.env.APPDATA || path.join(os.homedir(), '.local/share'), 'com.knoos.desktop', 'kno_os.db');
 
@@ -129,21 +132,10 @@ function normalizePatchArgs(args, source = 'MCP') {
   };
 }
 
-function parseMeta(raw) {
-  try {
-    const m = JSON.parse(raw || '{}');
-    return m && typeof m === 'object' ? m : {};
-  } catch { return {}; }
-}
-
-function escapeLike(s) {
-  return String(s).replace(/[!%_]/g, m => `!${m}`);
-}
-
 const TOOLS = [
   {
     name: 'search_knowledge',
-    description: '检索知工 KNO-OS 里的知识节点、摘录卡、便利签、AI 对话与网课时间戳（只读，按关键词模糊搜索，最多 20 条）',
+    description: '检索知工 KNO-OS 里的全部知识网节点、摘录卡、便利签、AI 对话与网课时间戳（只读，最多 20 条）',
     inputSchema: {
       type: 'object',
       properties: { query: { type: 'string', description: '搜索关键词（不能为空）', minLength: 1 } },
@@ -152,7 +144,7 @@ const TOOLS = [
   },
   {
     name: 'get_node_evidence',
-    description: '查询某个知识节点（按标题或 ID）的总结、状态、前置依赖、自测题与全部关联证据',
+    description: '查询某个知识节点（按标题或 ID）的所属知识网、总结、状态、前置依赖、自测题与全部关联证据',
     inputSchema: {
       type: 'object',
       properties: { node: { type: 'string', description: '节点标题或 ID', minLength: 1 } },
@@ -161,7 +153,7 @@ const TOOLS = [
   },
   {
     name: 'list_due_reviews',
-    description: '列出当前到期的自测题，以及「待复习」且还没有自测题的节点',
+    description: '汇总全部知识网中当前到期的自测题，以及「待复习」且还没有自测题的节点',
     inputSchema: { type: 'object', properties: {} },
   },
   {
@@ -214,77 +206,91 @@ function handleTool(name, rawArgs = {}) {
   if (name === 'search_knowledge') {
     const q = cleanText(args.query);
     if (!q) return { error: 'query 不能为空' };
-    const like = `%${escapeLike(q)}%`;
-    const rows = db.prepare(
-      `SELECT id, type, title, substr(body, 1, 240) AS snippet, locator, updated_at
-       FROM items
-       WHERE deleted_at IS NULL AND (title LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!')
-       ORDER BY updated_at DESC, rowid DESC LIMIT 20`,
-    ).all(like, like);
-    return { count: rows.length, query: q, hits: rows };
+    const { layout, hits, failedMaps } = searchKnowledgeAndNodes(db, DB_PATH, q, 20, 240);
+    return {
+      count: hits.length,
+      query: q,
+      storageLayout: layout,
+      hits,
+      ...(failedMaps.length ? { failedMaps } : {}),
+    };
   }
 
   if (name === 'get_node_evidence') {
     const key = cleanText(args.node);
     if (!key) return { error: 'node 不能为空' };
-    const node = db.prepare(
-      `SELECT * FROM items WHERE type = 'node' AND deleted_at IS NULL
-       AND (id = ? OR lower(title) = lower(?))
-       ORDER BY CASE WHEN id = ? THEN 0 ELSE 1 END, rowid ASC LIMIT 1`,
-    ).get(key, key, key);
-    if (!node) return { error: `未找到节点: ${key}` };
-    const meta = parseMeta(node.meta_json);
+    const { layout, node, prereqTitles, failedMaps } = findNodeByKey(db, DB_PATH, key);
+    if (!node) {
+      return {
+        error: `未找到节点: ${key}`,
+        storageLayout: layout,
+        ...(failedMaps.length ? { failedMaps } : {}),
+      };
+    }
     const evidence = db.prepare(
       `SELECT i.id, i.type, i.title, i.body, i.locator, i.source_id, i.created_at, i.updated_at
        FROM links l JOIN items i ON i.id = l.from_id
        WHERE l.to_id = ? AND l.relation = 'evidence' AND i.deleted_at IS NULL
        ORDER BY i.updated_at DESC`,
     ).all(node.id);
-    const prereqIds = Array.isArray(meta.prereqs) ? meta.prereqs.map(String) : [];
-    const prereqTitleStmt = db.prepare(`SELECT title FROM items WHERE id = ? AND type = 'node' LIMIT 1`);
-    const prereqTitles = prereqIds.map(id => ({ id, title: prereqTitleStmt.get(id)?.title || id }));
     return {
       id: node.id,
+      mapId: node.mapId,
+      mapName: node.mapName,
       title: node.title,
-      summary: node.body,
-      status: meta.status || 'locked',
-      manualUnverified: Boolean(meta.manualUnverified),
-      tags: Array.isArray(meta.tags) ? meta.tags : [],
-      prereqs: prereqIds,
+      summary: node.summary,
+      status: node.status,
+      manualUnverified: Boolean(node.manualUnverified),
+      tags: node.tags,
+      prereqs: node.prereqs,
       prereqTitles,
-      related: Array.isArray(meta.related) ? meta.related : [],
-      quizzes: Array.isArray(meta.quizzes) ? meta.quizzes : [],
+      related: node.related,
+      quizzes: node.quizzes,
       evidence,
     };
   }
 
   if (name === 'list_due_reviews') {
     const today = localDateStr();
-    const nodes = db.prepare(`SELECT id, title, body, meta_json FROM items WHERE type = 'node' AND deleted_at IS NULL ORDER BY rowid ASC`).all();
+    const { layout, nodes, failedMaps } = listAllNodes(db, DB_PATH);
     const dueQuizzes = [];
     const reviewNodes = [];
     for (const n of nodes) {
-      const m = parseMeta(n.meta_json);
-      const quizzes = Array.isArray(m.quizzes) ? m.quizzes.filter(q => q && typeof q === 'object') : [];
-      const dueQ = quizzes.filter(q => !q.passed || !q.nextReviewAt || String(q.nextReviewAt) <= today);
+      const quizzes = Array.isArray(n.quizzes) ? n.quizzes.filter(q => q && typeof q === 'object') : [];
+      // Match desktop app (0.8.1+): future-scheduled quizzes do not show up early even when passed=false.
+      const dueQ = quizzes.filter(q => {
+        const dt = typeof q.nextReviewAt === 'string' ? q.nextReviewAt.trim() : '';
+        return !dt || !isValidDateStr(dt) || dt <= today;
+      });
       if (dueQ.length) {
         dueQuizzes.push({
           nodeId: n.id,
           nodeTitle: n.title,
+          mapId: n.mapId,
+          mapName: n.mapName,
           dueQuizzes: dueQ.map(q => ({
             id: q.id || '', q: q.q || '', a: q.a || '', passed: Boolean(q.passed),
             intervalDays: Number(q.intervalDays) || 0, nextReviewAt: q.nextReviewAt || '',
           })),
         });
-      } else if (m.status === 'review') {
-        reviewNodes.push({ id: n.id, title: n.title, summary: n.body || '', status: m.status });
+      } else if (n.status === 'review' && !quizzes.length) {
+        reviewNodes.push({
+          id: n.id,
+          mapId: n.mapId,
+          mapName: n.mapName,
+          title: n.title,
+          summary: n.summary || '',
+          status: n.status,
+        });
       }
     }
     return {
       today,
+      storageLayout: layout,
       dueQuizCount: dueQuizzes.reduce((sum, x) => sum + x.dueQuizzes.length, 0),
       dueQuizzes,
       reviewNodes,
+      ...(failedMaps.length ? { failedMaps } : {}),
     };
   }
 
@@ -293,7 +299,7 @@ function handleTool(name, rawArgs = {}) {
     let queue = [];
     db.exec('BEGIN IMMEDIATE');
     try {
-      const row = db.prepare(`SELECT value FROM settings WHERE key = ? LIMIT 1`).get(PATCH_KEY);
+      const row = db.prepare('SELECT value FROM settings WHERE key = ? LIMIT 1').get(PATCH_KEY);
       if (row?.value) {
         try {
           const parsed = JSON.parse(row.value);
@@ -359,7 +365,7 @@ rl.on('line', line => {
       protocolVersion: SUPPORTED_PROTOCOLS.includes(requested) ? requested : '2024-11-05',
       capabilities: { tools: { listChanged: false } },
       serverInfo: { name: 'kno-os-mcp', version: VERSION },
-      instructions: 'KNO-OS 本地只读查询工具。propose_graph_patch 只会把建议放进待审批队列，必须由用户在知工「个人中心 → 补丁 Diff」批准；不要声称已经修改了图谱。',
+      instructions: 'KNO-OS 本地只读查询工具（支持多知识网独立数据文件）。propose_graph_patch 只会把建议放进待审批队列，必须由用户在知工「个人中心 → 补丁 Diff」批准；不要声称已经修改了图谱。',
     });
     return;
   }

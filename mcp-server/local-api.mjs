@@ -5,14 +5,6 @@
  *
  * Defaults: 127.0.0.1:4177, no token needed (loopback only).
  * Phone LAN use: set KNO_HOST=0.0.0.0 and a strong KNO_API_TOKEN.
- * For safety this server REFUSES to bind a non-loopback address without a token
- * unless KNO_ALLOW_INSECURE_LAN=1 is explicitly set.
- *
- * Endpoints:
- *   GET  /api/health                 -> { ok, service, version, db }
- *   GET  /api/search?q=关键词        -> { query, hits } (parameterized LIKE, max 20)
- *   POST /api/inbox                  -> add a note or dialogue_card (optional id for idempotent retries)
- *   OPTIONS *                        -> CORS preflight
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -20,8 +12,13 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
+import {
+  getMapsRegistry,
+  getStorageLayout,
+  searchKnowledgeAndNodes,
+} from './map-store.mjs';
 
-const VERSION = '0.8.1';
+const VERSION = '0.10.0';
 const PORT = Number(process.env.KNO_PORT || 4177);
 const HOST = process.env.KNO_HOST || '127.0.0.1';
 const TOKEN = process.env.KNO_API_TOKEN || '';
@@ -68,10 +65,6 @@ function localDateStr(d = new Date()) {
 
 function cleanText(value) {
   return typeof value === 'string' ? value.trim() : '';
-}
-
-function escapeLike(s) {
-  return String(s).replace(/[!%_]/g, m => `!${m}`);
 }
 
 const CORS_HEADERS = {
@@ -144,7 +137,6 @@ function readJsonBody(req) {
   });
 }
 
-/** Parse "我：...\n\nAI：..." text into structured turns for dialogue_card (same rules as the app). */
 function parseTurnsFromBody(text) {
   const lines = String(text).replace(/\r\n?/g, '\n').split('\n');
   const turns = [];
@@ -201,8 +193,7 @@ function normalizeInboxPayload(payload) {
   let tag;
   let meta;
   if (type === 'note') {
-    if (title) tag = cleanText(payload.tag).slice(0, 30) || '快记';
-    else tag = cleanText(payload.tag).slice(0, 30) || '快记';
+    tag = cleanText(payload.tag).slice(0, 30) || '快记';
     meta = { tag, date, origin: 'local-api' };
   } else {
     const sourceApp = cleanText(payload.sourceApp).slice(0, 40) || '浏览器插件';
@@ -242,21 +233,24 @@ const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || '/', `http://${HOST}:${PORT}`);
 
     if (req.method === 'GET' && url.pathname === '/api/health') {
-      return json(res, 200, { ok: true, service: 'kno-os-local-api', version: VERSION, db: DB_PATH });
+      const storageLayout = getStorageLayout(db);
+      const mapCount = getMapsRegistry(db).length;
+      return json(res, 200, {
+        ok: true,
+        service: 'kno-os-local-api',
+        version: VERSION,
+        db: DB_PATH,
+        storageLayout,
+        mapCount,
+      });
     }
 
     if (req.method === 'GET' && url.pathname === '/api/search') {
       const q = cleanText(url.searchParams.get('q') || '');
       if (!q) return json(res, 200, { query: '', hits: [] });
       if (q.length > 100) return json(res, 400, { error: '关键词太长（最多 100 字）' });
-      const like = `%${escapeLike(q)}%`;
-      const rows = db.prepare(
-        `SELECT id, type, title, substr(body, 1, 200) AS snippet, locator, updated_at
-         FROM items
-         WHERE deleted_at IS NULL AND (title LIKE ? ESCAPE '!' OR body LIKE ? ESCAPE '!')
-         ORDER BY updated_at DESC, rowid DESC LIMIT 20`,
-      ).all(like, like);
-      return json(res, 200, { query: q, hits: rows });
+      const { hits } = searchKnowledgeAndNodes(db, DB_PATH, q, 20, 200);
+      return json(res, 200, { query: q, hits });
     }
 
     if (req.method === 'POST' && url.pathname === '/api/inbox') {
@@ -280,7 +274,7 @@ server.on('error', err => {
 
 server.listen(PORT, HOST, () => {
   console.log(`[kno-api] KNO-OS 本地 HTTP API ${VERSION} 已启动：http://${HOST}:${PORT}`);
-  console.log(`[kno-api] 数据库：${DB_PATH}`);
+  console.log(`[kno-api] 数据库：${DB_PATH}（布局：${getStorageLayout(db)}）`);
   if (LOOPBACK_HOSTS.has(HOST)) {
     console.log('[kno-api] 当前仅本机可访问（127.0.0.1）。手机使用请设 KNO_HOST=0.0.0.0 并设置 KNO_API_TOKEN。');
   } else if (TOKEN) {

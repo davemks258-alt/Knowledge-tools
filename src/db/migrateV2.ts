@@ -14,6 +14,7 @@ import type {
   TrashEntry,
 } from '../types';
 import { THEMES } from '../types';
+import { makeDefaultKnowledgeMap } from '../lib/knowledgeMaps';
 import { clockTime, dateStr } from '../lib/date';
 import { uid } from '../lib/misc';
 
@@ -259,6 +260,7 @@ export function migrateV2Backup(rawText: string): V2MigrationResult {
       : Boolean(raw.showDashHeatmap),
   };
 
+  const importedMap = makeDefaultKnowledgeMap('我的知识网');
   const app: AppData = {
     version: 1,
     theme: themeOf(raw.theme),
@@ -266,8 +268,10 @@ export function migrateV2Backup(rawText: string): V2MigrationResult {
     collectTab: 'notes',
     selectedNodeId: nodes[0]?.id ?? null,
     prefs,
+    knowledgeMaps: [importedMap],
+    activeMapId: importedMap.id,
     notes,
-    nodes,
+    nodes: nodes.map(n => ({ ...n, mapId: importedMap.id })),
     excerpts,
     tasks,
     reflections,

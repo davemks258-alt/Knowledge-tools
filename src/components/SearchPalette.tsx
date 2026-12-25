@@ -19,11 +19,13 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
   const [dbHits, setDbHits] = useState<UnifiedSearchHit[]>([]);
   const notes = useAppStore(s => s.notes);
   const nodes = useAppStore(s => s.nodes);
+  const maps = useAppStore(s => s.knowledgeMaps);
   const excerpts = useAppStore(s => s.excerpts);
   const doubts = useAppStore(s => s.doubts);
   const setView = useAppStore(s => s.setView);
   const setCollectTab = useAppStore(s => s.setCollectTab);
   const selectNode = useAppStore(s => s.selectNode);
+  const setActiveKnowledgeMap = useAppStore(s => s.setActiveKnowledgeMap);
   const openReader = useReaderStore(s => s.openReader);
 
   useEffect(() => {
@@ -48,10 +50,13 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
 
   const commands = useMemo<Command[]>(() => {
     const list: Command[] = [];
-    nodes.forEach(n => list.push({
-      id: `node:${n.id}`, label: n.title, kind: '知识节点', icon: Lightbulb,
-      run: () => { setView('knowledge'); selectNode(n.id); onClose(); },
-    }));
+    nodes.forEach(n => {
+      const map = maps.find(m => m.id === n.mapId);
+      list.push({
+        id: `node:${n.id}`, label: n.title, kind: `知识节点 · ${map?.name ?? '我的知识网'}`, icon: Lightbulb,
+        run: () => { setActiveKnowledgeMap(n.mapId ?? maps[0]?.id ?? ''); setView('knowledge'); selectNode(n.id); onClose(); },
+      });
+    });
     notes.forEach(n => list.push({
       id: `note:${n.id}`, label: n.text.replace(/\s+/g, ' ').slice(0, 48), kind: '便利签', icon: FileText,
       run: () => { setCollectTab('notes'); setView('collect'); onClose(); },
@@ -65,7 +70,7 @@ export function SearchPalette({ onClose }: { onClose: () => void }) {
       run: () => { setView('reflect'); onClose(); },
     }));
     return list;
-  }, [notes, nodes, excerpts, doubts, onClose, selectNode, setCollectTab, setView]);
+  }, [notes, nodes, maps, excerpts, doubts, onClose, selectNode, setActiveKnowledgeMap, setCollectTab, setView]);
 
   const q = query.trim().toLowerCase();
   const memHits = q ? commands.filter(c => `${c.label} ${c.kind}`.toLowerCase().includes(q)) : commands;

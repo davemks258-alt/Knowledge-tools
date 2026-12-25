@@ -14,6 +14,7 @@ import { listExtendedEvidenceForNode, listExtendedEvidenceCounts, type ExtendedE
 import { toast } from '../store/toastStore';
 import { confirmAction } from '../store/confirmStore';
 import { Icon } from '../components/Icon';
+import { KnowledgeMapBar, KnowledgeMapManager } from '../components/KnowledgeMapManager';
 
 const TYPE_ICON: Record<NodeType, LucideIcon> = {
   concept: Lightbulb, skill: Wrench, fact: Pin, doubt: CircleHelp,
@@ -149,10 +150,16 @@ function AddNodeModal({ onClose }: { onClose: () => void }) {
 }
 
 export function Knowledge() {
-  const nodes = useAppStore(s => s.nodes);
+  const allNodes = useAppStore(s => s.nodes);
+  const knowledgeMaps = useAppStore(s => s.knowledgeMaps);
+  const activeMapId = useAppStore(s => s.activeMapId);
+  const activeMap = knowledgeMaps.find(m => m.id === activeMapId);
+  const nodes = useMemo(() => allNodes.filter(n => n.mapId === activeMapId), [allNodes, activeMapId]);
   const excerpts = useAppStore(s => s.excerpts);
   const selectedNodeId = useAppStore(s => s.selectedNodeId);
   const selectNode = useAppStore(s => s.selectNode);
+  const setActiveKnowledgeMap = useAppStore(s => s.setActiveKnowledgeMap);
+  const moveNodeToMap = useAppStore(s => s.moveNodeToMap);
   const setView = useAppStore(s => s.setView);
   const updateNode = useAppStore(s => s.updateNode);
   const moveNode = useAppStore(s => s.moveNode);
@@ -180,6 +187,7 @@ export function Knowledge() {
   const [dragPos, setDragPos] = useState<{ id: string; x: number; y: number } | null>(null);
   const [addModal, setAddModal] = useState(false);
   const [roadmapOpen, setRoadmapOpen] = useState(false);
+  const [mapManagerOpen, setMapManagerOpen] = useState(false);
   const [relatedA, setRelatedA] = useState('');
   const [relatedB, setRelatedB] = useState('');
 
@@ -192,6 +200,16 @@ export function Knowledge() {
 
   const dragRef = useRef<{ type: 'node' | 'pan'; id?: string; sx: number; sy: number; ox: number; oy: number; moved: boolean } | null>(null);
   const selected = nodes.find(n => n.id === selectedNodeId) ?? nodes[0] ?? null;
+
+  useEffect(() => {
+    setMode('select');
+    setConnectFrom(null);
+    setRelatedA('');
+    setRelatedB('');
+    setHighlight('none');
+    setDragPos(null);
+    setHoverId(null);
+  }, [activeMapId]);
 
   // Related links are stored symmetrically in both nodes; show each pair once in the top related bar.
   const relatedPairs = useMemo(() => {
@@ -356,6 +374,31 @@ export function Knowledge() {
     toast(`已删除节点「${title}」`);
   };
 
+  const handleMoveNode = async (targetMapId: string) => {
+    if (!selected || !targetMapId) return;
+    const target = knowledgeMaps.find(m => m.id === targetMapId);
+    if (!target || target.id === selected.mapId) return;
+    const removedEdges = selected.prereqs.length + selected.related.length
+      + nodes.filter(n => n.id !== selected.id && n.prereqs.includes(selected.id)).length;
+    const ok = await confirmAction({
+      title: '移动节点到其他知识网？',
+      message: `把「${selected.title}」移到「${target.name}」？`,
+      detail: removedEdges > 0
+        ? `它会带着总结、掌握状态、自测题、复习排期和摘录/待办关联一起过去。它与当前网其他节点之间的 ${removedEdges} 条前置/相关连线会被移除；移动后可在新网内重新连线。移动后会自动切到目标知识网。`
+        : '它会带着总结、掌握状态、自测题、复习排期和摘录/待办关联一起过去，移过去后会自动切到目标知识网。',
+      confirmLabel: '移动节点',
+      tone: 'default',
+    });
+    if (!ok) return;
+    const res = await moveNodeToMap(selected.id, targetMapId);
+    if (!res.ok) {
+      toast(res.error || '移动失败', { tone: 'danger' });
+      return;
+    }
+    setActiveKnowledgeMap(targetMapId);
+    toast(`已把「${selected.title}」移到「${target.name}」${res.removedEdges > 0 ? `，断开 ${res.removedEdges} 条旧连线` : ''}`);
+  };
+
   const addRelatedFromBar = () => {
     if (!relatedA || !relatedB || relatedA === relatedB) return;
     const a = nodes.find(n => n.id === relatedA);
@@ -374,15 +417,17 @@ export function Knowledge() {
     <div>
       <div className="page-head" style={{ marginBottom: 14 }}>
         <div>
-          <div className="eyebrow">知识 · 可编辑有向图（DAG）</div>
-          <h1 className="t-title">知识</h1>
-          <div className="t-meta" style={{ marginTop: 4 }}>拖动节点排版、连前置依赖、做自测题；三项证据全满自动点亮「已掌握」。</div>
+          <div className="eyebrow">知识 · 多领域知识网</div>
+          <h1 className="t-title">知识{activeMap ? ` · ${activeMap.name}` : ''}</h1>
+          <div className="t-meta" style={{ marginTop: 4 }}>每片网独立保存节点、连线、掌握度、自测题与复习排期；拖动排版、连前置、做自测，三项证据全满自动点亮「已掌握」。</div>
         </div>
         <div className="chip-bar">
-          <span className="pill pill-info">知识节点 {nodes.length} 个</span>
+          <span className="pill pill-info">当前网知识节点 {nodes.length} 个</span>
           <button type="button" className="chip" onClick={() => setView('reflect')}>去「复盘与疑惑」记问题 ↗</button>
         </div>
       </div>
+
+      <KnowledgeMapBar onCreate={() => setMapManagerOpen(true)} />
 
       <div className="graph-layout">
         <div className="card graph-frame">
@@ -407,6 +452,12 @@ export function Knowledge() {
               <button type="button" className="btn btn-sm btn-quiet" onClick={() => { setZoom(1); setPan({ x: 0, y: 0 }); }}>居中</button>
             </div>
           </div>
+
+          {!nodes.length && (
+            <div className="empty knowledge-map-empty" id="knowledge-map-empty">
+              这片知识网还没有节点。点上面的「新建节点」添加；也可以在顶部切换或新建其它知识网。
+            </div>
+          )}
 
           {mode === 'prereq' && (
             <div className="between" style={{ padding: '7px 14px', background: 'var(--sem-warn-bg)', color: 'var(--sem-warn)', fontSize: 12.5, fontWeight: 700, borderBottom: '1px solid var(--sem-warn)' }}>
@@ -550,6 +601,24 @@ export function Knowledge() {
                 </div>
                 {selected.manualUnverified && <span className="pill pill-warn">手动覆盖已掌握（未完成三重验证）</span>}
 
+                {knowledgeMaps.length > 1 && (
+                  <label className="field-lbl" style={{ fontSize: 12 }}>
+                    移动到其他知识网
+                    <select
+                      id="move-node-map"
+                      className="select"
+                      style={{ minHeight: 32, fontSize: 12 }}
+                      value=""
+                      onChange={e => { const target = e.target.value; e.target.value = ''; if (target) void handleMoveNode(target); }}
+                    >
+                      <option value="">选择目标知识网…</option>
+                      {knowledgeMaps.filter(m => m.id !== activeMapId).map(m => (
+                        <option key={m.id} value={m.id}>→ {m.name}</option>
+                      ))}
+                    </select>
+                  </label>
+                )}
+
                 <div className="section-inset" style={{ fontSize: 13 }}>
                   <div className="between" style={{ marginBottom: 4 }}>
                     <span className="t-cap" style={{ fontWeight: 700 }}>费曼总结（{ev.hasSummary ? '已达标 ✓' : `${selected.summary.trim().length}/20 字`}）</span>
@@ -660,12 +729,13 @@ export function Knowledge() {
                 </button>
               </>
             );
-          })() : <div className="empty">点击左侧节点开始编辑。</div>}
+          })() : <div className="empty">{nodes.length ? '点击左侧节点开始编辑。' : '这片知识网还没有节点，点上方「新建节点」开始。'}</div>}
         </aside>
       </div>
 
       {addModal && <AddNodeModal onClose={() => setAddModal(false)} />}
       {roadmapOpen && <RoadmapModal onClose={() => setRoadmapOpen(false)} />}
+      {mapManagerOpen && <KnowledgeMapManager onClose={() => setMapManagerOpen(false)} />}
     </div>
   );
 }

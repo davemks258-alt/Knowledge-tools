@@ -123,5 +123,33 @@ pub fn get_migrations() -> Vec<Migration> {
             CREATE INDEX IF NOT EXISTS idx_ann_source_loc ON annotations(source_id, page_or_cfi);
             CREATE INDEX IF NOT EXISTS idx_focus_date ON focus_logs(date);
         "#,
-    }]
+    },
+        Migration {
+            version: 2,
+            description: "drop_links_fk_for_multi_map_files",
+            kind: MigrationKind::Up,
+            // Knowledge nodes move into maps/<id>.db in 0.10.0, while shared evidence links stay in kno_os.db.
+            // Rebuilding `links` without FOREIGN KEYs prevents ON DELETE CASCADE from wiping evidence links
+            // when legacy node rows are cleaned up, and allows new evidence links pointing at nodes in maps/*.db.
+            sql: r#"
+                CREATE TABLE IF NOT EXISTS links_v2 (
+                    id TEXT PRIMARY KEY,
+                    from_id TEXT NOT NULL,
+                    to_id TEXT NOT NULL,
+                    relation TEXT NOT NULL CHECK(relation IN ('evidence','requires','related','derived_from')),
+                    created_at TEXT NOT NULL,
+                    UNIQUE(from_id, to_id, relation)
+                );
+
+                INSERT OR IGNORE INTO links_v2 (id, from_id, to_id, relation, created_at)
+                SELECT id, from_id, to_id, relation, created_at FROM links;
+
+                DROP TABLE links;
+                ALTER TABLE links_v2 RENAME TO links;
+
+                CREATE INDEX IF NOT EXISTS idx_links_to_rel ON links(to_id, relation);
+                CREATE INDEX IF NOT EXISTS idx_links_from_rel ON links(from_id, relation);
+            "#,
+        },
+    ]
 }

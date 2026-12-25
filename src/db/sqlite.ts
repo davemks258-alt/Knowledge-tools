@@ -5,6 +5,7 @@ import type {
   Doubt,
   Excerpt,
   FocusLog,
+  KnowledgeMap,
   KnowledgeNode,
   NodeStatus,
   NodeType,
@@ -20,15 +21,43 @@ import type {
 import { THEMES } from '../types';
 import { clockTime } from '../lib/date';
 import { uid } from '../lib/misc';
+import {
+  DEFAULT_KNOWLEDGE_MAP_ID,
+  DEFAULT_KNOWLEDGE_MAP_NAME,
+  isHexColor,
+  isKnowledgeMapTheme,
+  KNOWLEDGE_MAP_COLORS,
+} from '../lib/knowledgeMaps';
 import { toast } from '../store/toastStore';
 import { migrateV2Backup } from './migrateV2';
 import type { V2Extras, V2MigrationReport } from './migrateV2';
+import {
+  backupStorageSnapshot,
+  checkpointAndCloseAllMapDbs,
+  checkpointMainDb,
+  diagnoseMapFiles,
+  ensureStorageDirs,
+  migrateLegacySingleDbIfNeeded,
+  MIGRATION_BACKUP_KEY,
+  readAllMapsFromDisk,
+  recoverPendingNodeMove,
+  replaceAllMapFiles,
+  saveSingleMapToDisk,
+  STORAGE_LAYOUT_KEY,
+  STORAGE_LAYOUT_MULTI,
+  type MapFileDiagnostic,
+} from './mapFiles';
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
 
 let dbPromise: Promise<Database> | null = null;
 let writeQueue: Promise<void> = Promise.resolve();
 let lastSqliteErrorAt = 0;
+
+let currentLayout: 'multi-map-v1' | 'legacy' = 'legacy';
+let hydratedOk = false;
+let readOnlyMapIds = new Set<string>();
+let lastLoadFailedMaps: Array<{ mapId: string; name: string; error: string }> = [];
 
 export function isTauriRuntime(): boolean {
   try {
@@ -38,11 +67,24 @@ export function isTauriRuntime(): boolean {
   }
 }
 
-async function getDb(): Promise<Database> {
+export function getStorageLayout(): 'multi-map-v1' | 'legacy' {
+  return currentLayout;
+}
+
+export function isHydratedSafe(): boolean {
+  return !isTauriRuntime() || hydratedOk;
+}
+
+export function getFailedMaps(): Array<{ mapId: string; name: string; error: string }> {
+  return lastLoadFailedMaps;
+}
+
+export async function getMainDb(): Promise<Database> {
   if (!dbPromise) {
     dbPromise = (async () => {
       const db = await Database.load('sqlite:kno_os.db');
       await db.execute('PRAGMA foreign_keys = ON;');
+      await db.execute('PRAGMA busy_timeout = 5000;');
       return db;
     })();
   }
@@ -75,6 +117,36 @@ function isoNow(): string {
   return new Date().toISOString();
 }
 
+function normalizeMapsList(raw: unknown): KnowledgeMap[] {
+  const list = Array.isArray(raw) ? raw : [];
+  const seen = new Set<string>();
+  const out: KnowledgeMap[] = [];
+  for (const m of list) {
+    if (!m || typeof m !== 'object') continue;
+    const rec = m as Record<string, any>;
+    const id = str(rec.id).trim();
+    const name = str(rec.name).trim().slice(0, 40);
+    if (!id || !name || seen.has(id)) continue;
+    seen.add(id);
+    out.push({
+      id,
+      name,
+      color: isHexColor(rec.color) ? rec.color : KNOWLEDGE_MAP_COLORS[0],
+      theme: isKnowledgeMapTheme(rec.theme) ? rec.theme : 'inherit',
+      createdAt: typeof rec.createdAt === 'string' ? rec.createdAt : undefined,
+    });
+  }
+  if (!out.length) {
+    out.push({
+      id: DEFAULT_KNOWLEDGE_MAP_ID,
+      name: DEFAULT_KNOWLEDGE_MAP_NAME,
+      color: KNOWLEDGE_MAP_COLORS[0],
+      theme: 'inherit',
+    });
+  }
+  return out;
+}
+
 function reportSqliteError(error: unknown): void {
   console.error('[sqlite]', error);
   const now = Date.now();
@@ -89,7 +161,7 @@ function schedule(task: () => Promise<void>): void {
 }
 
 // ---------------------------------------------------------------------------
-// Snapshot writer (core app state). Extended M2/V2 records are never deleted here.
+// Shared snapshot writer (kno_os.db) + selective map writer (maps/<id>.db)
 // ---------------------------------------------------------------------------
 
 async function setSetting(db: Database, key: string, value: string): Promise<void> {
@@ -179,7 +251,7 @@ async function pruneMissing(db: Database, type: string, keep: Set<string>): Prom
 }
 
 async function removeAllCoreRows(db: Database): Promise<void> {
-  // Used only for explicit restore/reset: extended M2 records from a previous backup are discarded too.
+  // Used only for explicit restore/reset AFTER a verified backup snapshot has already been taken.
   await db.execute('DELETE FROM links');
   await db.execute('DELETE FROM annotations');
   await db.execute('DELETE FROM events');
@@ -190,34 +262,38 @@ async function removeAllCoreRows(db: Database): Promise<void> {
   await db.execute('DELETE FROM settings');
 }
 
-async function saveSnapshot(data: AppData): Promise<void> {
-  const db = await getDb();
+async function saveSharedSnapshot(
+  db: Database,
+  data: AppData,
+  options: { includeLegacyNodes?: boolean } = {},
+): Promise<void> {
   const now = isoNow();
   const nodeIds = new Set(data.nodes.map(n => n.id));
+  const includeLegacyNodes = Boolean(options.includeLegacyNodes);
 
-  // Upsert nodes and track all current ids.
-  for (const n of data.nodes) {
-    await upsertItem(db, {
-      id: n.id, type: 'node', title: n.title, body: n.summary,
-      meta: {
-        nodeType: n.type, status: n.status, x: n.x, y: n.y, manualUnverified: !!n.manualUnverified,
-        prereqs: n.prereqs, related: n.related, tags: n.tags, sources: n.sources,
-        quizzes: n.quizzes ?? [], focusMin: n.focusMin ?? 0,
-      },
-      tags: n.tags, pinned: false, createdAt: now, updatedAt: now, deletedAt: null,
-    });
-  }
-  // Step-2 DAG editing allows deleting nodes. Remove rows that disappeared from app state,
-  // together with any extended evidence links pointing at them, while keeping all other M2 data.
-  const keepNodeIds = new Set(data.nodes.map(n => n.id));
-  const existingNodeRows = await db.select<Array<{ id: string }>>("SELECT id FROM items WHERE type = 'node'");
-  for (const row of existingNodeRows) {
-    if (keepNodeIds.has(row.id)) continue;
-    await db.execute('DELETE FROM links WHERE from_id = $1 OR to_id = $1', [row.id]);
-    await db.execute("DELETE FROM items WHERE id = $1 AND type = 'node'", [row.id]);
+  // Only legacy fallback (when multi-map migration failed and rolled back) writes nodes into kno_os.db.
+  if (includeLegacyNodes) {
+    for (const n of data.nodes) {
+      await upsertItem(db, {
+        id: n.id, type: 'node', title: n.title, body: n.summary,
+        meta: {
+          mapId: n.mapId ?? '',
+          nodeType: n.type, status: n.status, x: n.x, y: n.y, manualUnverified: !!n.manualUnverified,
+          prereqs: n.prereqs, related: n.related, tags: n.tags, sources: n.sources,
+          quizzes: n.quizzes ?? [], focusMin: n.focusMin ?? 0,
+        },
+        tags: n.tags, pinned: false, createdAt: now, updatedAt: now, deletedAt: null,
+      });
+    }
+    const existingNodeRows = await db.select<Array<{ id: string }>>("SELECT id FROM items WHERE type = 'node'");
+    for (const row of existingNodeRows) {
+      if (nodeIds.has(row.id)) continue;
+      await db.execute('DELETE FROM links WHERE from_id = $1 OR to_id = $1', [row.id]);
+      await db.execute("DELETE FROM items WHERE id = $1 AND type = 'node'", [row.id]);
+    }
   }
 
-  // Active notes / excerpts / tasks.
+  // Active shared notes / excerpts / tasks / reflections / doubts.
   for (const n of data.notes) await upsertItem(db, noteRow(n, null, now));
   for (const e of data.excerpts) await upsertItem(db, excerptRow(e, null, now));
   for (const t of data.tasks) await upsertItem(db, taskRow(t, null, now));
@@ -244,7 +320,7 @@ async function saveSnapshot(data: AppData): Promise<void> {
     else if (entry.kind === 'task') await upsertItem(db, taskRow(entry.item as Task, entry.deletedAt, now, entry.id));
   }
 
-  // Remove rows that were purged from app state.
+  // Remove rows purged from app state.
   const keepNotes = new Set([...data.notes.map(n => n.id), ...data.trash.filter(t => t.kind === 'note').map(t => (t.item as Note).id)]);
   const keepExcerpts = new Set([...data.excerpts.map(e => e.id), ...data.trash.filter(t => t.kind === 'excerpt').map(t => (t.item as Excerpt).id)]);
   const keepTasks = new Set([...data.tasks.map(t => t.id), ...data.trash.filter(t => t.kind === 'task').map(t => (t.item as Task).id)]);
@@ -254,34 +330,41 @@ async function saveSnapshot(data: AppData): Promise<void> {
   await pruneMissing(db, 'review', new Set(data.reflections.map(r => r.id)));
   await pruneMissing(db, 'question', new Set(data.doubts.map(d => d.id)));
 
-  // Node relations. Extended evidence links (dialogue_card / video_ts) are left untouched.
-  await db.execute("DELETE FROM links WHERE relation IN ('requires','related')");
-  for (const n of data.nodes) {
-    for (const pid of n.prereqs) {
-      if (!nodeIds.has(pid)) continue; // dangling legacy dependency remains in meta_json + archive
-      await db.execute(
-        "INSERT OR IGNORE INTO links(id, from_id, to_id, relation, created_at) VALUES ($1,$2,$3,'requires',$4)",
-        [uid('lk'), pid, n.id, now],
-      );
-    }
-    for (const rid of n.related) {
-      if (!nodeIds.has(rid)) continue;
-      await db.execute(
-        "INSERT OR IGNORE INTO links(id, from_id, to_id, relation, created_at) VALUES ($1,$2,$3,'related',$4)",
-        [uid('lk'), n.id, rid, now],
-      );
+  // Legacy mode keeps requires/related in kno_os.db. Multi-map mode stores them in maps/<id>.db.
+  if (includeLegacyNodes) {
+    await db.execute("DELETE FROM links WHERE relation IN ('requires','related')");
+    for (const n of data.nodes) {
+      for (const pid of n.prereqs) {
+        if (!nodeIds.has(pid)) continue;
+        await db.execute(
+          "INSERT OR IGNORE INTO links(id, from_id, to_id, relation, created_at) VALUES ($1,$2,$3,'requires',$4)",
+          [uid('lk'), pid, n.id, now],
+        );
+      }
+      for (const rid of n.related) {
+        if (!nodeIds.has(rid)) continue;
+        await db.execute(
+          "INSERT OR IGNORE INTO links(id, from_id, to_id, relation, created_at) VALUES ($1,$2,$3,'related',$4)",
+          [uid('lk'), n.id, rid, now],
+        );
+      }
     }
   }
+
+  // Sync excerpt evidence links (extended dialogue_card / video_ts evidence links are untouched).
+  // If any map failed to load at startup, keep links whose target nodeId is truthy so we never drop valid refs.
+  const allMapsHealthy = readOnlyMapIds.size === 0;
   await db.execute("DELETE FROM links WHERE relation = 'evidence' AND from_id IN (SELECT id FROM items WHERE type = 'excerpt')");
   for (const e of data.excerpts) {
-    if (!e.nodeId || !nodeIds.has(e.nodeId)) continue;
+    if (!e.nodeId) continue;
+    if (allMapsHealthy && !nodeIds.has(e.nodeId)) continue;
     await db.execute(
       "INSERT OR IGNORE INTO links(id, from_id, to_id, relation, created_at) VALUES ($1,$2,$3,'evidence',$4)",
       [uid('lk'), e.id, e.nodeId, now],
     );
   }
 
-  // Focus logs are fully derived from app state.
+  // Focus logs are derived from app state.
   await db.execute('DELETE FROM focus_logs');
   for (const log of data.focusLogs) {
     const matchedTask = (log.taskId ? data.tasks.find(t => t.id === log.taskId) : undefined)
@@ -302,25 +385,115 @@ async function saveSnapshot(data: AppData): Promise<void> {
   await setSetting(db, 'collectTab', data.collectTab);
   await setSetting(db, 'selectedNodeId', data.selectedNodeId ?? '');
   await setSetting(db, 'prefs', JSON.stringify(data.prefs));
+  await setSetting(db, 'knowledgeMaps', JSON.stringify(data.knowledgeMaps ?? []));
+  await setSetting(db, 'activeMapId', data.activeMapId ?? '');
   await setSetting(db, 'lastSavedAt', data.lastSavedAt);
+  if (!includeLegacyNodes) {
+    await setSetting(db, STORAGE_LAYOUT_KEY, STORAGE_LAYOUT_MULTI);
+  }
 }
 
-/** Queue a normalized snapshot write. Use fullReplace for restore/reset operations. */
-export function scheduleSqliteSave(data: AppData, options: { fullReplace?: boolean } = {}): void {
-  if (!isTauriRuntime()) return;
+async function saveDirtyMaps(data: AppData, dirtyMapIds?: string[]): Promise<void> {
+  if (currentLayout !== 'multi-map-v1') return;
+  if (!dirtyMapIds || !dirtyMapIds.length) return;
+  const uniqueIds = Array.from(new Set(dirtyMapIds));
+  for (const mapId of uniqueIds) {
+    if (readOnlyMapIds.has(mapId)) {
+      toast(`知识网文件读取异常，已跳过写入以防覆盖数据：${mapId}`, { tone: 'danger' });
+      continue;
+    }
+    const map = data.knowledgeMaps.find(m => m.id === mapId);
+    if (!map) continue;
+    const mapNodes = data.nodes.filter(n => n.mapId === mapId);
+    await saveSingleMapToDisk(map, mapNodes);
+  }
+}
+
+export interface SaveOptions {
+  /** In multi-map-v1, list only the map IDs whose nodes or metadata changed. Pass [] for shared-only writes. */
+  dirtyMapIds?: string[];
+}
+
+/** Queue a normalized snapshot write. Does nothing before hydration completes (prevents empty overwrites). */
+export function scheduleSqliteSave(data: AppData, options: SaveOptions = {}): void {
+  if (!isTauriRuntime() || !hydratedOk) return;
   const snapshot = JSON.parse(JSON.stringify(data)) as AppData;
+  const dirtyMapIds = options.dirtyMapIds ? [...options.dirtyMapIds] : undefined;
   schedule(async () => {
-    const db = await getDb();
-    if (options.fullReplace) await removeAllCoreRows(db);
-    await saveSnapshot(snapshot);
+    const db = await getMainDb();
+    await saveSharedSnapshot(db, snapshot, { includeLegacyNodes: currentLayout === 'legacy' });
+    await saveDirtyMaps(snapshot, dirtyMapIds);
   });
 }
 
-/** Awaitable immediate save (used by import V2 and deterministic tests). */
-export async function saveSqliteNow(data: AppData, options: { fullReplace?: boolean } = {}): Promise<void> {
-  const db = await getDb();
-  if (options.fullReplace) await removeAllCoreRows(db);
-  await saveSnapshot(data);
+/** Create an empty multi-map layout on a brand-new installation. */
+export async function initializeFreshSqliteStorage(data: AppData): Promise<void> {
+  await waitForSqliteWrites();
+  await ensureStorageDirs();
+  const db = await getMainDb();
+  const maps = normalizeMapsList(data.knowledgeMaps);
+  await replaceAllMapFiles(maps, [], []);
+  await saveSharedSnapshot(db, { ...data, knowledgeMaps: maps, activeMapId: maps[0].id }, { includeLegacyNodes: false });
+  await setSetting(db, STORAGE_LAYOUT_KEY, STORAGE_LAYOUT_MULTI);
+  await checkpointMainDb(db);
+  currentLayout = 'multi-map-v1';
+  readOnlyMapIds = new Set();
+  lastLoadFailedMaps = [];
+  hydratedOk = true;
+}
+
+/**
+ * Safely replace all storage (demo reset / native JSON backup restore).
+ * Always backs up current kno_os.db + maps/*.db first, writes & verifies temp files before wiping kno_os.db.
+ */
+export async function replaceAllStorageSafely(
+  data: AppData,
+  backupTag: string,
+): Promise<{ backupDir: string }> {
+  await waitForSqliteWrites();
+  const db = await getMainDb();
+  await ensureStorageDirs();
+  await checkpointMainDb(db);
+  await checkpointAndCloseAllMapDbs();
+
+  const backup = await backupStorageSnapshot(backupTag);
+
+  const prevRows = await db.select<Array<{ value: string }>>(
+    'SELECT value FROM settings WHERE key = $1 LIMIT 1',
+    ['knowledgeMaps'],
+  );
+  const previousMaps = prevRows[0] ? normalizeMapsList(parseJson(prevRows[0].value, [])) : [];
+  const previousMapIds = previousMaps.map(m => m.id);
+
+  const nextMaps = normalizeMapsList(data.knowledgeMaps);
+  const mapIds = new Set(nextMaps.map(m => m.id));
+  const nextNodes = data.nodes.map(n => ({
+    ...n,
+    mapId: n.mapId && mapIds.has(n.mapId) ? n.mapId : nextMaps[0].id,
+  }));
+
+  // 1) Write & verify all new map files FIRST (if this throws, kno_os.db is still untouched).
+  await replaceAllMapFiles(nextMaps, nextNodes, previousMapIds);
+
+  // 2) Replace shared kno_os.db tables and commit multi-map-v1 flag.
+  await removeAllCoreRows(db);
+  const normalized: AppData = {
+    ...data,
+    knowledgeMaps: nextMaps,
+    activeMapId: mapIds.has(data.activeMapId) ? data.activeMapId : nextMaps[0].id,
+    nodes: nextNodes,
+  };
+  await saveSharedSnapshot(db, normalized, { includeLegacyNodes: false });
+  await setSetting(db, STORAGE_LAYOUT_KEY, STORAGE_LAYOUT_MULTI);
+  await setSetting(db, MIGRATION_BACKUP_KEY, backup.backupDir);
+  await checkpointMainDb(db);
+
+  currentLayout = 'multi-map-v1';
+  readOnlyMapIds = new Set();
+  lastLoadFailedMaps = [];
+  hydratedOk = true;
+
+  return { backupDir: backup.backupDir };
 }
 
 export function waitForSqliteWrites(): Promise<void> {
@@ -330,7 +503,7 @@ export function waitForSqliteWrites(): Promise<void> {
 /** Idempotent achievement/XP event: the UNIQUE(event_type, ref_id) constraint makes retries safe. */
 export async function recordIdempotentEvent(eventType: string, refId: string, xpDelta: number, detail: string): Promise<boolean> {
   if (!isTauriRuntime()) return false;
-  const db = await getDb();
+  const db = await getMainDb();
   const res = await db.execute(
     'INSERT OR IGNORE INTO events(id, event_type, ref_id, xp_delta, detail, created_at) VALUES ($1,$2,$3,$4,$5,$6)',
     [uid('ev'), eventType, refId, xpDelta, detail, isoNow()],
@@ -348,13 +521,39 @@ const NODE_STATUSES: NodeStatus[] = ['locked', 'available', 'learning', 'mastere
 const NODE_TYPES: NodeType[] = ['concept', 'skill', 'fact', 'doubt'];
 
 export async function loadAppDataFromSqlite(): Promise<AppData | null> {
-  const db = await getDb();
+  const db = await getMainDb();
+
+  // Check / run one-time idempotent migration before loading any nodes.
+  const migration = await migrateLegacySingleDbIfNeeded(db);
+  if (migration.layout === 'fresh') {
+    currentLayout = 'multi-map-v1';
+    hydratedOk = false; // initializeFreshSqliteStorage will set hydratedOk = true
+    return null;
+  }
+
+  if (migration.error) {
+    toast(migration.error, { tone: 'danger' });
+  } else if (migration.migrated && migration.report) {
+    const r = migration.report;
+    toast(`已升级为独立知识网文件：${r.mapCount} 片网 · ${r.nodeCount} 个节点（已自动备份）`);
+  }
+
+  currentLayout = migration.layout === 'multi-map-v1' ? 'multi-map-v1' : 'legacy';
+
+  if (currentLayout === 'multi-map-v1') {
+    try {
+      const recoveryMsg = await recoverPendingNodeMove(db);
+      if (recoveryMsg) toast(recoveryMsg);
+    } catch (e) {
+      toast(`恢复上次中断的节点移动失败：${e instanceof Error ? e.message : String(e)}`, { tone: 'danger' });
+    }
+  }
+
   const settingRows = await db.select<Array<{ key: string; value: string }>>('SELECT key, value FROM settings');
   const settings = new Map(settingRows.map(r => [r.key, r.value]));
   if (settings.get('initialized') !== '1') return null;
 
-  const [nodeRows, noteRows, excerptRows, taskRows, reviewRows, questionRows, deletedRows, logRows] = await Promise.all([
-    db.select<any[]>("SELECT * FROM items WHERE type = 'node' AND deleted_at IS NULL ORDER BY rowid ASC"),
+  const [noteRows, excerptRows, taskRows, reviewRows, questionRows, deletedRows, logRows] = await Promise.all([
     db.select<any[]>("SELECT * FROM items WHERE type = 'note' AND deleted_at IS NULL ORDER BY created_at DESC, rowid ASC"),
     db.select<any[]>("SELECT * FROM items WHERE type = 'excerpt' AND deleted_at IS NULL ORDER BY created_at DESC, rowid ASC"),
     db.select<any[]>("SELECT * FROM items WHERE type = 'task' AND deleted_at IS NULL ORDER BY rowid ASC"),
@@ -364,23 +563,44 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
     db.select<any[]>('SELECT * FROM focus_logs ORDER BY rowid ASC'),
   ]);
 
-  const nodes: KnowledgeNode[] = nodeRows.map(r => {
-    const m = parseJson<any>(r.meta_json, {});
-    return {
-      id: String(r.id),
-      title: String(r.title ?? ''),
-      type: NODE_TYPES.includes(m.nodeType) ? m.nodeType : 'concept',
-      status: NODE_STATUSES.includes(m.status) ? m.status : 'locked',
-      summary: String(r.body ?? ''),
-      tags: arr(m.tags).map(String),
-      prereqs: arr(m.prereqs).map(String),
-      related: arr(m.related).map(String),
-      sources: arr(m.sources).map((s: any) => typeof s === 'string' ? { title: s } : { title: str(s?.title), ref: str(s?.ref) }),
-      x: num(m.x, 100), y: num(m.y, 100), manualUnverified: Boolean(m.manualUnverified),
-      quizzes: arr(m.quizzes),
-      focusMin: num(m.focusMin, 0),
-    };
-  });
+  const knowledgeMaps = normalizeMapsList(parseJson(settings.get('knowledgeMaps'), []));
+  const mapIds = new Set(knowledgeMaps.map(m => m.id));
+  const savedActiveMapId = settings.get('activeMapId') ?? '';
+  const activeMapId = mapIds.has(savedActiveMapId) ? savedActiveMapId : knowledgeMaps[0].id;
+
+  let nodes: KnowledgeNode[] = [];
+  if (currentLayout === 'multi-map-v1') {
+    const res = await readAllMapsFromDisk(knowledgeMaps);
+    nodes = res.nodes;
+    lastLoadFailedMaps = res.failedMaps;
+    readOnlyMapIds = new Set(res.failedMaps.map(f => f.mapId));
+    if (res.failedMaps.length > 0) {
+      const names = res.failedMaps.map(f => `「${f.name}」`).join('、');
+      toast(`有 ${res.failedMaps.length} 片知识网文件读取失败（${names}），已保护原文件不被覆盖`, { tone: 'danger' });
+    }
+  } else {
+    lastLoadFailedMaps = [];
+    readOnlyMapIds = new Set();
+    const nodeRows = await db.select<any[]>("SELECT * FROM items WHERE type = 'node' AND deleted_at IS NULL ORDER BY rowid ASC");
+    nodes = nodeRows.map(r => {
+      const m = parseJson<any>(r.meta_json, {});
+      return {
+        id: String(r.id),
+        mapId: str(m.mapId) || undefined,
+        title: String(r.title ?? ''),
+        type: NODE_TYPES.includes(m.nodeType) ? m.nodeType : 'concept',
+        status: NODE_STATUSES.includes(m.status) ? m.status : 'locked',
+        summary: String(r.body ?? ''),
+        tags: arr(m.tags).map(String),
+        prereqs: arr(m.prereqs).map(String),
+        related: arr(m.related).map(String),
+        sources: arr(m.sources).map((s: any) => typeof s === 'string' ? { title: s } : { title: str(s?.title), ref: str(s?.ref) }),
+        x: num(m.x, 100), y: num(m.y, 100), manualUnverified: Boolean(m.manualUnverified),
+        quizzes: arr(m.quizzes),
+        focusMin: num(m.focusMin, 0),
+      };
+    });
+  }
 
   const notes: Note[] = noteRows.map(r => {
     const m = parseJson<any>(r.meta_json, {});
@@ -425,15 +645,8 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
       return {
         id: trashId, kind: 'excerpt', deletedAt,
         item: {
-          id: String(r.id),
-          quote: String(r.body ?? ''),
-          paraphrase: str(m.paraphrase),
-          sourceTitle: str(r.title, '未标出处'),
-          locator: str(r.locator),
-          nodeId: str(m.nodeId),
-          sourceId: str(m.sourceId) || undefined,
-          tags: parseJson<string[]>(r.tags_json, []),
-          date: str(m.date),
+          id: String(r.id), quote: String(r.body ?? ''), paraphrase: str(m.paraphrase), sourceTitle: str(r.title, '未标出处'),
+          locator: str(r.locator), nodeId: str(m.nodeId), sourceId: str(m.sourceId) || undefined, tags: parseJson<string[]>(r.tags_json, []), date: str(m.date),
         },
       };
     }
@@ -457,16 +670,22 @@ export async function loadAppDataFromSqlite(): Promise<AppData | null> {
   const view = VIEWS.includes(settings.get('view') as ViewId) ? settings.get('view') as ViewId : 'dashboard';
   const collectTab = COLLECT_TABS.includes(settings.get('collectTab') as CollectTab) ? settings.get('collectTab') as CollectTab : 'notes';
   const savedSelected = settings.get('selectedNodeId') ?? '';
-  const selectedNodeId = nodes.some(n => n.id === savedSelected) ? savedSelected : nodes[0]?.id ?? null;
+  const selectedNodeId = nodes.some(n => n.id === savedSelected && n.mapId === activeMapId)
+    ? savedSelected
+    : nodes.find(n => n.mapId === activeMapId)?.id ?? null;
 
+  hydratedOk = true;
   return {
-    version: 1, theme, view, collectTab, selectedNodeId, prefs, notes, nodes, excerpts, tasks, reflections, doubts, focusLogs, trash,
+    version: 1, theme, view, collectTab, selectedNodeId, prefs,
+    knowledgeMaps,
+    activeMapId,
+    notes, nodes, excerpts, tasks, reflections, doubts, focusLogs, trash,
     lastSavedAt: settings.get('lastSavedAt') || clockTime(),
   };
 }
 
 // ---------------------------------------------------------------------------
-// V2 -> SQLite migration
+// V2 -> SQLite (multi-map) migration
 // ---------------------------------------------------------------------------
 
 async function insertLink(db: Database, fromId: string, toId: string, relation: string, now: string): Promise<void> {
@@ -477,7 +696,7 @@ async function insertLink(db: Database, fromId: string, toId: string, relation: 
 }
 
 async function writeV2Extras(rawText: string, extras: V2Extras, report: V2MigrationReport, nodeIds: Set<string>): Promise<void> {
-  const db = await getDb();
+  const db = await getMainDb();
   const now = isoNow();
 
   await db.execute(
@@ -485,7 +704,6 @@ async function writeV2Extras(rawText: string, extras: V2Extras, report: V2Migrat
     [uid('imp'), 'kno-os-v2-json', now, rawText],
   );
 
-  // Videos -> one source row + one video_ts item per timestamp.
   for (const v of extras.videos) {
     const vid = str(v.id) || uid('v_legacy');
     const title = str(v.title, '未命名网课');
@@ -511,7 +729,6 @@ async function writeV2Extras(rawText: string, extras: V2Extras, report: V2Migrat
     }
   }
 
-  // Books -> sources.meta_json keeps chapters/strokes for M2; strokes also normalized into annotations.
   for (const b of extras.books) {
     const bid = str(b.id) || uid('b_legacy');
     const chapters = Array.isArray(b.chapters) && b.chapters.length
@@ -546,7 +763,6 @@ async function writeV2Extras(rawText: string, extras: V2Extras, report: V2Migrat
     }
   }
 
-  // AI chats -> dialogue_card items (+ evidence links where V2 linked them to a node).
   for (const chat of extras.aiChats) {
     const cid = str(chat.id) || uid('ac_legacy');
     const turns = arr(chat.turns);
@@ -560,7 +776,6 @@ async function writeV2Extras(rawText: string, extras: V2Extras, report: V2Migrat
     if (nodeId && nodeIds.has(nodeId)) await insertLink(db, cid, nodeId, 'evidence', now);
   }
 
-  // Legacy event log (idempotent XP history).
   for (const ev of extras.events) {
     const eventType = str(ev.type ?? ev.event_type, 'legacy');
     const refId = str(ev.refId ?? ev.ref_id, '');
@@ -572,7 +787,6 @@ async function writeV2Extras(rawText: string, extras: V2Extras, report: V2Migrat
     );
   }
 
-  // Non-tabular V2 globals kept in settings for future M1/M2 screens.
   const legacySettings: Record<string, unknown> = {
     legacy_v2_xp: extras.raw.xp,
     legacy_v2_clearedInboxCount: extras.raw.clearedInboxCount,
@@ -583,44 +797,63 @@ async function writeV2Extras(rawText: string, extras: V2Extras, report: V2Migrat
     legacy_v2_importReport: report,
   };
   for (const [key, value] of Object.entries(legacySettings)) {
-    if (value !== undefined && value !== null) await setSetting(db, key, typeof value === 'string' ? value : JSON.stringify(value));
+    if (value !== undefined && value !== null) {
+      await setSetting(db, key, typeof value === 'string' ? value : JSON.stringify(value));
+    }
   }
 }
 
 export interface V2ImportOutcome {
   app: AppData;
   report: V2MigrationReport;
+  backupDir: string;
 }
 
-/** Full, one-click V2 import. Original JSON is archived verbatim and normalized into SQLite tables. */
+/** Full, one-click V2 import: auto-backup first, write maps/*.db, archive raw JSON verbatim in kno_os.db. */
 export async function importV2BackupToSqlite(rawText: string): Promise<V2ImportOutcome> {
   const migrated = migrateV2Backup(rawText);
-  const db = await getDb();
-  await removeAllCoreRows(db);
-  await saveSnapshot(migrated.app);
+  const { backupDir } = await replaceAllStorageSafely(migrated.app, 'pre-import-v2');
   const nodeIds = new Set(migrated.app.nodes.map(n => n.id));
   await writeV2Extras(rawText, migrated.extras, migrated.report, nodeIds);
-  return { app: migrated.app, report: migrated.report };
+  const db = await getMainDb();
+  await checkpointMainDb(db);
+  return { app: migrated.app, report: migrated.report, backupDir };
 }
 
 /** Verification helpers used by diagnostics/tests inside the Tauri WebView. */
 export async function sqliteDiagnostics(): Promise<{
+  storageLayout: 'multi-map-v1' | 'legacy';
   tables: Array<{ name: string }>;
   counts: Record<string, number>;
+  maps: MapFileDiagnostic[];
+  failedMaps: Array<{ mapId: string; name: string; error: string }>;
   archiveBytes: number;
   searchHits: string[];
 }> {
-  const db = await getDb();
-  const tables = await db.select<Array<{ name: string }>>("SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name");
+  const db = await getMainDb();
+  const tables = await db.select<Array<{ name: string }>>(
+    "SELECT name FROM sqlite_master WHERE type IN ('table','view') AND name NOT LIKE 'sqlite_%' ORDER BY name",
+  );
   const countOf = async (sql: string) => {
     const rows = await db.select<Array<{ n: number }>>(sql);
     return Number(rows[0]?.n ?? 0);
   };
+  const mapSetting = await db.select<Array<{ value: string }>>(
+    'SELECT value FROM settings WHERE key = $1 LIMIT 1',
+    ['knowledgeMaps'],
+  );
+  const mapsList = mapSetting[0] ? normalizeMapsList(parseJson(mapSetting[0].value, [])) : [];
+  const maps = currentLayout === 'multi-map-v1' ? await diagnoseMapFiles(mapsList) : [];
+  const nodesAcrossMaps = maps.reduce((sum, m) => sum + m.nodeCount, 0);
+  const legacyNodes = await countOf("SELECT COUNT(*) AS n FROM items WHERE type='node' AND deleted_at IS NULL");
+
   const counts: Record<string, number> = {
     sources: await countOf('SELECT COUNT(*) AS n FROM sources'),
     items: await countOf('SELECT COUNT(*) AS n FROM items'),
     items_alive: await countOf('SELECT COUNT(*) AS n FROM items WHERE deleted_at IS NULL'),
-    nodes: await countOf("SELECT COUNT(*) AS n FROM items WHERE type='node' AND deleted_at IS NULL"),
+    nodes_in_main_db: legacyNodes,
+    nodes_in_maps: nodesAcrossMaps,
+    nodes: currentLayout === 'multi-map-v1' ? nodesAcrossMaps : legacyNodes,
     notes: await countOf("SELECT COUNT(*) AS n FROM items WHERE type='note' AND deleted_at IS NULL"),
     excerpts: await countOf("SELECT COUNT(*) AS n FROM items WHERE type='excerpt' AND deleted_at IS NULL"),
     dialogue_cards: await countOf("SELECT COUNT(*) AS n FROM items WHERE type='dialogue_card'"),
@@ -640,7 +873,15 @@ export async function sqliteDiagnostics(): Promise<{
     const rows = await db.select<Array<{ item_id: string }>>("SELECT item_id FROM items_fts WHERE items_fts MATCH '学习' LIMIT 5");
     searchHits.push(...rows.map(r => r.item_id));
   } catch {
-    // FTS is a secondary aid; diagnostics should not fail if a tokenizer version differs.
+    // FTS is a secondary aid.
   }
-  return { tables, counts, archiveBytes, searchHits };
+  return {
+    storageLayout: currentLayout,
+    tables,
+    counts,
+    maps,
+    failedMaps: lastLoadFailedMaps,
+    archiveBytes,
+    searchHits,
+  };
 }

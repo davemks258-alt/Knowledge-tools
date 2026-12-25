@@ -1,5 +1,6 @@
 import type { AppData } from '../types';
 import { clockTime, dateStr } from './date';
+import { DEFAULT_KNOWLEDGE_MAP_ID, makeDefaultKnowledgeMap, SAMPLE_KNOWLEDGE_MAP_NAME } from './knowledgeMaps';
 
 /**
  * Brand-new installation state: only app defaults (theme/preferences), no preset learning content.
@@ -13,6 +14,8 @@ export function createEmptyData(): AppData {
     collectTab: 'notes',
     selectedNodeId: null,
     prefs: { mouseGlow: true, animations: true, showDashHeatmap: false },
+    knowledgeMaps: [makeDefaultKnowledgeMap()],
+    activeMapId: DEFAULT_KNOWLEDGE_MAP_ID,
     lastSavedAt: clockTime(),
     nodes: [],
     notes: [],
@@ -26,6 +29,7 @@ export function createEmptyData(): AppData {
 }
 
 export function createSeedData(): AppData {
+  const sampleMap = makeDefaultKnowledgeMap(SAMPLE_KNOWLEDGE_MAP_NAME);
   return {
     version: 1,
     theme: 'constructivism',
@@ -33,8 +37,10 @@ export function createSeedData(): AppData {
     collectTab: 'notes',
     selectedNodeId: 'n_linalg',
     prefs: { mouseGlow: true, animations: true, showDashHeatmap: false },
+    knowledgeMaps: [sampleMap],
+    activeMapId: sampleMap.id,
     lastSavedAt: clockTime(),
-    nodes: [
+    nodes: ([
       {
         id: 'n_linalg',
         title: '线性代数',
@@ -126,7 +132,7 @@ export function createSeedData(): AppData {
         sources: [],
         summary: '',
       },
-    ],
+    ] as AppData['nodes']).map(n => ({ ...n, mapId: sampleMap.id })),
     excerpts: [
       {
         id: 'ex1',

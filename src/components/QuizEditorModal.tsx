@@ -24,12 +24,16 @@ const DATE_PRESETS = [
 /** Add/edit a self-test question and manage the day it enters the "今日复习" queue. */
 export function QuizEditorModal({ mode, initialNodeId, quizId, onClose }: QuizEditorModalProps) {
   const nodes = useAppStore(s => s.nodes);
+  const maps = useAppStore(s => s.knowledgeMaps);
+  const activeMapId = useAppStore(s => s.activeMapId);
   const addNodeQuiz = useAppStore(s => s.addNodeQuiz);
   const updateNodeQuiz = useAppStore(s => s.updateNodeQuiz);
   const isEdit = mode === 'edit';
   const editingNode = nodes.find(n => (n.quizzes ?? []).some(q => q.id === quizId));
   const editingQuiz = editingNode?.quizzes?.find(q => q.id === quizId);
-  const firstNodeId = nodes.some(n => n.id === initialNodeId) ? initialNodeId! : (editingNode?.id ?? nodes[0]?.id ?? '');
+  const firstNodeId = nodes.some(n => n.id === initialNodeId)
+    ? initialNodeId!
+    : (editingNode?.id ?? nodes.find(n => n.mapId === activeMapId)?.id ?? nodes[0]?.id ?? '');
 
   const [nodeId, setNodeId] = useState(firstNodeId);
   const [question, setQuestion] = useState(editingQuiz?.q ?? '');
@@ -126,7 +130,20 @@ export function QuizEditorModal({ mode, initialNodeId, quizId, onClose }: QuizEd
           <label className="field-lbl">
             知识节点
             <select id="quiz-editor-node" className="select" value={nodeId} onChange={e => setNodeId(e.target.value)} disabled={isEdit} title={isEdit ? '正在编辑这道题，所属节点暂不可更改' : '选择这道题挂载到哪个知识节点'}>
-              {nodes.map(n => <option key={n.id} value={n.id}>{n.title}</option>)}
+              {maps.map(m => {
+                const mapNodes = nodes.filter(n => n.mapId === m.id);
+                if (!mapNodes.length) return null;
+                return (
+                  <optgroup key={m.id} label={m.name}>
+                    {mapNodes.map(n => <option key={n.id} value={n.id}>{n.title}</option>)}
+                  </optgroup>
+                );
+              })}
+              {nodes.some(n => !maps.some(m => m.id === n.mapId)) && (
+                <optgroup label="未分组">
+                  {nodes.filter(n => !maps.some(m => m.id === n.mapId)).map(n => <option key={n.id} value={n.id}>{n.title}</option>)}
+                </optgroup>
+              )}
             </select>
           </label>
 

@@ -27,6 +27,7 @@ import { playDing, resolvePomoConfig } from './lib/pomo';
 export default function App() {
   const theme = useAppStore(s => s.theme);
   const view = useAppStore(s => s.view);
+  const activeMapTheme = useAppStore(s => s.knowledgeMaps.find(m => m.id === s.activeMapId)?.theme);
   const prefs = useAppStore(s => s.prefs);
   const [profileOpen, setProfileOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -38,8 +39,11 @@ export default function App() {
   const leftFocusAt = useRef<number | null>(null);
 
   useEffect(() => {
-    document.documentElement.setAttribute('data-theme', theme);
-  }, [theme]);
+    // A map may pick its own complete visual theme while it is open on the Knowledge page.
+    // Leaving that page restores the app-wide theme chosen in Profile.
+    const effectiveTheme = view === 'knowledge' && activeMapTheme && activeMapTheme !== 'inherit' ? activeMapTheme : theme;
+    document.documentElement.setAttribute('data-theme', effectiveTheme);
+  }, [theme, view, activeMapTheme]);
 
   // Leaving the AI page clears a one-off "ask AI about this review node" focus,
   // so opening AI again from the topbar starts as a normal visit.

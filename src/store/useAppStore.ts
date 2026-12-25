@@ -5,6 +5,8 @@ import type {
   Doubt,
   Excerpt,
   FocusLog,
+  KnowledgeMap,
+  KnowledgeMapTheme,
   KnowledgeNode,
   NodeQuiz,
   NodeStatus,
@@ -23,15 +25,28 @@ import { clone, uid } from '../lib/misc';
 import { extractWikiTitles } from '../lib/WikiText';
 import { getEvidence } from '../lib/evidence';
 import { createEmptyData, createSeedData } from '../lib/seed';
+import {
+  DEFAULT_KNOWLEDGE_MAP_ID,
+  isHexColor,
+  isKnowledgeMapTheme,
+  KNOWLEDGE_MAP_COLORS,
+  nextMapColor,
+} from '../lib/knowledgeMaps';
 import { toast } from './toastStore';
 import {
-  isTauriRuntime,
-  scheduleSqliteSave,
-  loadAppDataFromSqlite,
-  saveSqliteNow,
+  getMainDb,
+  getStorageLayout,
   importV2BackupToSqlite,
+  initializeFreshSqliteStorage,
+  isHydratedSafe,
+  isTauriRuntime,
+  loadAppDataFromSqlite,
   recordIdempotentEvent,
+  replaceAllStorageSafely,
+  scheduleSqliteSave,
+  waitForSqliteWrites,
 } from '../db/sqlite';
+import { moveNodeToMapOnDisk, trashMapFile } from '../db/mapFiles';
 import type { V2MigrationReport } from '../db/migrateV2';
 import { loadExternalInboxNotes } from '../db/m4';
 
@@ -47,6 +62,8 @@ function pickData(state: AppData): AppData {
     collectTab: state.collectTab,
     selectedNodeId: state.selectedNodeId,
     prefs: { ...state.prefs },
+    knowledgeMaps: state.knowledgeMaps,
+    activeMapId: state.activeMapId,
     notes: state.notes,
     nodes: state.nodes,
     excerpts: state.excerpts,
@@ -61,6 +78,19 @@ function pickData(state: AppData): AppData {
 
 function normalizeLoaded(raw: Partial<AppData>): AppData {
   const seed = createSeedData();
+  const rawMaps = Array.isArray(raw.knowledgeMaps) ? raw.knowledgeMaps : [];
+  const knowledgeMaps: KnowledgeMap[] = rawMaps
+    .filter(m => m && typeof m.id === 'string' && m.id.trim() && typeof m.name === 'string' && m.name.trim())
+    .map(m => ({
+      id: m.id.trim(),
+      name: m.name.trim().slice(0, 40),
+      color: isHexColor(m.color) ? m.color : KNOWLEDGE_MAP_COLORS[0],
+      theme: isKnowledgeMapTheme(m.theme) ? m.theme : 'inherit',
+      createdAt: typeof m.createdAt === 'string' ? m.createdAt : undefined,
+    }));
+  const maps = knowledgeMaps.length ? knowledgeMaps : [{ id: DEFAULT_KNOWLEDGE_MAP_ID, name: '我的知识网', color: KNOWLEDGE_MAP_COLORS[0], theme: 'inherit' as KnowledgeMapTheme }];
+  const mapIds = new Set(maps.map(m => m.id));
+  const firstMapId = maps[0].id;
   const data: AppData = {
     ...seed,
     ...raw,
@@ -69,8 +99,13 @@ function normalizeLoaded(raw: Partial<AppData>): AppData {
     view: VIEWS.includes(raw.view as ViewId) ? raw.view as ViewId : 'dashboard',
     collectTab: COLLECT_TABS.includes(raw.collectTab as CollectTab) ? raw.collectTab as CollectTab : 'notes',
     prefs: { ...seed.prefs, ...(raw.prefs ?? {}) },
+    knowledgeMaps: maps,
+    activeMapId: typeof raw.activeMapId === 'string' && mapIds.has(raw.activeMapId) ? raw.activeMapId : firstMapId,
     notes: Array.isArray(raw.notes) ? raw.notes : seed.notes,
-    nodes: Array.isArray(raw.nodes) ? raw.nodes : seed.nodes,
+    nodes: (Array.isArray(raw.nodes) ? raw.nodes : seed.nodes).map(n => ({
+      ...n,
+      mapId: typeof n.mapId === 'string' && mapIds.has(n.mapId) ? n.mapId : firstMapId,
+    })),
     excerpts: Array.isArray(raw.excerpts) ? raw.excerpts : seed.excerpts,
     tasks: Array.isArray(raw.tasks) ? raw.tasks : seed.tasks,
     reflections: Array.isArray(raw.reflections) ? raw.reflections : seed.reflections,
@@ -79,22 +114,20 @@ function normalizeLoaded(raw: Partial<AppData>): AppData {
     trash: Array.isArray(raw.trash) ? raw.trash : [],
     lastSavedAt: typeof raw.lastSavedAt === 'string' ? raw.lastSavedAt : seed.lastSavedAt,
   };
-  if (data.selectedNodeId && !data.nodes.some(n => n.id === data.selectedNodeId)) {
-    data.selectedNodeId = data.nodes[0]?.id ?? null;
+  if (data.selectedNodeId && !data.nodes.some(n => n.id === data.selectedNodeId && n.mapId === data.activeMapId)) {
+    data.selectedNodeId = null;
   }
-  if (!data.selectedNodeId) data.selectedNodeId = data.nodes[0]?.id ?? null;
+  if (!data.selectedNodeId) data.selectedNodeId = data.nodes.find(n => n.mapId === data.activeMapId)?.id ?? null;
   return data;
 }
 
 function readInitial(): AppData {
-  // In the desktop app SQLite is the single source of truth. localStorage is only a browser-preview cache:
-  // never let a stale preview/WebView cache resurrect old demo/test data after the database is removed/reset.
+  // Desktop SQLite is the single source of truth; never let stale WebView localStorage resurrect old data.
   if (isTauriRuntime()) return createEmptyData();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) return normalizeLoaded(JSON.parse(raw) as Partial<AppData>);
   } catch { /* ignore corrupt cache */ }
-  // Fresh installs start clean/empty; sample data is only loaded by explicit "恢复示例数据".
   return createEmptyData();
 }
 
@@ -103,10 +136,11 @@ function writeData(data: AppData): void {
   catch { toast('本地存储空间不足，请先导出 JSON 备份', { tone: 'danger' }); }
 }
 
-function makeNode(title: string, nodes: KnowledgeNode[], overrides: Partial<KnowledgeNode> = {}): KnowledgeNode {
+function makeNode(title: string, nodes: KnowledgeNode[], overrides: Partial<KnowledgeNode> = {}, mapId = DEFAULT_KNOWLEDGE_MAP_ID): KnowledgeNode {
   const index = nodes.length;
   return {
     id: uid('n'),
+    mapId,
     title,
     type: 'concept',
     status: 'locked',
@@ -132,26 +166,32 @@ function hasPath(nodes: KnowledgeNode[], fromId: string, toId: string, visited =
     .some(child => hasPath(nodes, child.id, toId, visited));
 }
 
-function recomputeUnlocks(nodes: KnowledgeNode[]): { nodes: KnowledgeNode[]; unlocked: string[] } {
+function recomputeUnlocks(nodes: KnowledgeNode[]): { nodes: KnowledgeNode[]; unlocked: string[]; changedMapIds: string[] } {
   const map = new Map(nodes.map(n => [n.id, n]));
   const unlocked: string[] = [];
+  const changed = new Set<string>();
   const next = nodes.map(n => {
-    if (n.status !== 'locked' || !n.prereqs.length) return n;
-    if (n.prereqs.every(pid => map.get(pid)?.status === 'mastered')) {
+    if (n.status !== 'locked') return n;
+    if (!n.prereqs.length) {
+      if (n.mapId) changed.add(n.mapId);
+      return { ...n, status: 'available' as NodeStatus };
+    }
+    if (n.prereqs.every(pid => map.get(pid)?.mapId === n.mapId && map.get(pid)?.status === 'mastered')) {
       unlocked.push(n.title);
+      if (n.mapId) changed.add(n.mapId);
       return { ...n, status: 'available' as NodeStatus };
     }
     return n;
   });
-  return { nodes: next, unlocked };
+  return { nodes: next, unlocked, changedMapIds: Array.from(changed) };
 }
 
-function ensureWikiNodes(nodes: KnowledgeNode[], text: string): { nodes: KnowledgeNode[]; created: string[] } {
+function ensureWikiNodes(nodes: KnowledgeNode[], text: string, mapId = DEFAULT_KNOWLEDGE_MAP_ID): { nodes: KnowledgeNode[]; created: string[] } {
   const next = [...nodes];
   const created: string[] = [];
   for (const title of extractWikiTitles(text)) {
-    if (next.some(n => n.title.toLowerCase() === title.toLowerCase())) continue;
-    next.push(makeNode(title, next));
+    if (next.some(n => n.mapId === mapId && n.title.toLowerCase() === title.toLowerCase())) continue;
+    next.push(makeNode(title, next, {}, mapId));
     created.push(title);
   }
   return { nodes: next, created };
@@ -169,6 +209,12 @@ interface AppActions {
   setView: (view: ViewId) => void;
   setCollectTab: (tab: CollectTab) => void;
   selectNode: (id: string | null) => void;
+  // Knowledge maps (each map owns maps/<id>.db)
+  setActiveKnowledgeMap: (id: string) => boolean;
+  addKnowledgeMap: (name: string, color?: string, theme?: KnowledgeMapTheme) => string | null;
+  updateKnowledgeMap: (id: string, patch: { name?: string; color?: string; theme?: KnowledgeMapTheme }) => { ok: boolean; error?: string };
+  deleteKnowledgeMap: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  moveNodeToMap: (nodeId: string, targetMapId: string) => Promise<{ ok: boolean; removedEdges: number; error?: string }>;
   // Notes
   addNote: (text: string, tag: string) => string | null;
   togglePinNote: (id: string) => void;
@@ -190,7 +236,7 @@ interface AppActions {
   moveTask: (id: string, direction: -1 | 1) => void;
   toggleTask: (id: string) => void;
   logFocus: (taskId: string | null, minutes: number, note?: string) => void;
-  // Knowledge DAG editing (Step 2)
+  // Knowledge DAG editing
   addNode: (input: { title: string; type: NodeType; status: NodeStatus; tags?: string[] }) => string | null;
   updateNode: (id: string, patch: Partial<Pick<KnowledgeNode, 'title' | 'type' | 'summary' | 'tags' | 'sources'>>) => void;
   moveNode: (id: string, x: number, y: number) => void;
@@ -217,9 +263,9 @@ interface AppActions {
   doubtToNode: (id: string) => string | null;
   // Misc
   openWiki: (title: string) => void;
-  resetDemo: () => void;
+  resetDemo: () => Promise<boolean>;
   exportData: () => string;
-  importNativeBackup: (rawText: string) => { notes: number; nodes: number; excerpts: number };
+  importNativeBackup: (rawText: string) => Promise<{ notes: number; nodes: number; excerpts: number }>;
   hydrateFromSqlite: () => Promise<void>;
   syncExternalInbox: () => Promise<number>;
   importV2Backup: (rawText: string) => Promise<V2MigrationReport>;
@@ -228,20 +274,25 @@ interface AppActions {
 export type AppStore = AppData & AppActions;
 
 export const useAppStore = create<AppStore>((set, get) => {
-  const applyData = (next: AppData, options: { fullReplace?: boolean } = {}) => {
+  const applyData = (next: AppData, dirtyMapIds: string[] = []) => {
     set(next);
-    if (isTauriRuntime()) scheduleSqliteSave(next, options);
+    if (isTauriRuntime()) scheduleSqliteSave(next, { dirtyMapIds });
     else writeData(next);
   };
 
-  const commit = (partial: Partial<AppData>): AppData => {
+  const commit = (partial: Partial<AppData>, dirtyMapIds: string[] = []): AppData => {
     const next: AppData = { ...pickData(get()), ...partial, version: 1, lastSavedAt: clockTime() };
-    applyData(next);
+    applyData(next, dirtyMapIds);
     return next;
   };
 
   const fireEvent = (type: string, refId: string, xp: number, detail: string) => {
     void recordIdempotentEvent(type, refId, xp, detail).catch(() => { /* ignore */ });
+  };
+
+  const mapIdOfNode = (id: string): string[] => {
+    const m = get().nodes.find(n => n.id === id)?.mapId;
+    return m ? [m] : [];
   };
 
   return {
@@ -253,12 +304,133 @@ export const useAppStore = create<AppStore>((set, get) => {
     setCollectTab: (collectTab) => { commit({ collectTab }); },
     selectNode: (selectedNodeId) => { commit({ selectedNodeId }); },
 
+    setActiveKnowledgeMap: (id) => {
+      const state = get();
+      if (!state.knowledgeMaps.some(m => m.id === id)) return false;
+      const currentSelected = state.selectedNodeId;
+      const selectedNodeId = currentSelected && state.nodes.some(n => n.id === currentSelected && n.mapId === id)
+        ? currentSelected
+        : (state.nodes.find(n => n.mapId === id)?.id ?? null);
+      commit({ activeMapId: id, selectedNodeId });
+      return true;
+    },
+
+    addKnowledgeMap: (name, color, theme) => {
+      const clean = name.trim().slice(0, 40);
+      const maps = get().knowledgeMaps;
+      if (!clean) return null;
+      if (maps.some(m => m.name.toLowerCase() === clean.toLowerCase())) return null;
+      const map: KnowledgeMap = {
+        id: uid('map'),
+        name: clean,
+        color: isHexColor(color) ? color : nextMapColor(maps),
+        theme: isKnowledgeMapTheme(theme) ? theme : 'inherit',
+        createdAt: new Date().toISOString(),
+      };
+      commit({ knowledgeMaps: [...maps, map] }, [map.id]);
+      return map.id;
+    },
+
+    updateKnowledgeMap: (id, patch) => {
+      const maps = get().knowledgeMaps;
+      const map = maps.find(m => m.id === id);
+      if (!map) return { ok: false, error: '知识网不存在' };
+      let name = map.name;
+      if (patch.name !== undefined) {
+        name = patch.name.trim().slice(0, 40);
+        if (!name) return { ok: false, error: '知识网名称不能为空' };
+        if (maps.some(m => m.id !== id && m.name.toLowerCase() === name.toLowerCase())) {
+          return { ok: false, error: '已经有一张同名的知识网了，请换个名称' };
+        }
+      }
+      let color = map.color;
+      if (patch.color !== undefined) {
+        if (!isHexColor(patch.color)) return { ok: false, error: '颜色格式不正确' };
+        color = patch.color;
+      }
+      let theme = map.theme;
+      if (patch.theme !== undefined) {
+        if (!isKnowledgeMapTheme(patch.theme)) return { ok: false, error: '主题无效' };
+        theme = patch.theme;
+      }
+      commit({ knowledgeMaps: maps.map(m => m.id === id ? { ...m, name, color, theme } : m) }, [id]);
+      return { ok: true };
+    },
+
+    deleteKnowledgeMap: async (id) => {
+      const state = get();
+      const maps = state.knowledgeMaps;
+      if (!maps.some(m => m.id === id)) return { ok: false, error: '知识网不存在' };
+      if (maps.length <= 1) return { ok: false, error: '至少要保留一张知识网' };
+      const count = state.nodes.filter(n => n.mapId === id).length;
+      if (count > 0) return { ok: false, error: `这张知识网里还有 ${count} 个节点，请先把节点移走或删除再删知识网` };
+
+      if (isTauriRuntime() && getStorageLayout() === 'multi-map-v1') {
+        try {
+          await waitForSqliteWrites();
+          await trashMapFile(id);
+        } catch (e) {
+          return { ok: false, error: `移走知识网文件失败（可能被其他程序占用）：${e instanceof Error ? e.message : String(e)}` };
+        }
+      }
+
+      const fresh = get();
+      const remaining = fresh.knowledgeMaps.filter(m => m.id !== id);
+      let activeMapId = fresh.activeMapId;
+      let selectedNodeId = fresh.selectedNodeId;
+      if (activeMapId === id) {
+        activeMapId = remaining[0].id;
+        selectedNodeId = fresh.nodes.find(n => n.mapId === activeMapId)?.id ?? null;
+      }
+      commit({ knowledgeMaps: remaining, activeMapId, selectedNodeId });
+      return { ok: true };
+    },
+
+    moveNodeToMap: async (nodeId, targetMapId) => {
+      const state = get();
+      const node = state.nodes.find(n => n.id === nodeId);
+      const fromMap = state.knowledgeMaps.find(m => m.id === node?.mapId);
+      const toMap = state.knowledgeMaps.find(m => m.id === targetMapId);
+      if (!node || !fromMap || !toMap) return { ok: false, removedEdges: 0, error: '节点或目标知识网不存在' };
+      if (fromMap.id === targetMapId) return { ok: false, removedEdges: 0, error: '节点已经在这张知识网里' };
+
+      let removedEdges = node.prereqs.length + node.related.length;
+      for (const n of state.nodes) {
+        if (n.id === nodeId) continue;
+        if (n.prereqs.includes(nodeId)) removedEdges++;
+      }
+
+      if (isTauriRuntime() && getStorageLayout() === 'multi-map-v1') {
+        try {
+          await waitForSqliteWrites();
+          const mainDb = await getMainDb();
+          await moveNodeToMapOnDisk({ mainDb, node, fromMap, toMap });
+        } catch (e) {
+          return { ok: false, removedEdges: 0, error: e instanceof Error ? e.message : String(e) };
+        }
+      }
+
+      const latest = get();
+      const movedNodes = latest.nodes.map(n => {
+        if (n.id === nodeId) return { ...n, mapId: targetMapId, prereqs: [], related: [] };
+        if (n.prereqs.includes(nodeId) || n.related.includes(nodeId)) {
+          return { ...n, prereqs: n.prereqs.filter(p => p !== nodeId), related: n.related.filter(r => r !== nodeId) };
+        }
+        return n;
+      });
+      const { nodes } = recomputeUnlocks(movedNodes);
+      // In multi-map-v1, moveNodeToMapOnDisk already persisted both map files safely.
+      commit({ nodes, selectedNodeId: nodeId }, getStorageLayout() === 'multi-map-v1' ? [] : [fromMap.id, toMap.id]);
+      return { ok: true, removedEdges };
+    },
+
     addNote: (text, tag) => {
       const trimmed = text.trim();
       if (!trimmed) return null;
       const note: Note = { id: uid('nt'), text: trimmed, tag: tag.trim() || '灵感', pinned: false, date: dateStr(0) };
-      const { nodes } = ensureWikiNodes(get().nodes, trimmed);
-      commit({ notes: [note, ...get().notes], nodes });
+      const activeMapId = get().activeMapId;
+      const { nodes, created } = ensureWikiNodes(get().nodes, trimmed, activeMapId);
+      commit({ notes: [note, ...get().notes], nodes }, created.length ? [activeMapId] : []);
       fireEvent('note_created', note.id, 5, '记录便签');
       return note.id;
     },
@@ -288,18 +460,24 @@ export const useAppStore = create<AppStore>((set, get) => {
       const note = get().notes.find(n => n.id === id);
       if (!note) return null;
       const title = note.text.replace(/\[\[|\]\]/g, '').slice(0, 22).trim() || '未命名节点';
-      const existing = get().nodes.find(n => n.title.toLowerCase() === title.toLowerCase());
+      const activeMapId = get().activeMapId;
+      const existing = get().nodes.find(n => n.mapId === activeMapId && n.title.toLowerCase() === title.toLowerCase())
+        ?? get().nodes.find(n => n.title.toLowerCase() === title.toLowerCase());
       const node: KnowledgeNode = existing ?? makeNode(title, get().nodes, {
         status: 'learning', tags: [note.tag], sources: [{ title: '来自便利签', ref: note.date }], summary: note.text,
-      });
-      commit({ nodes: existing ? get().nodes : [...get().nodes, node], view: 'knowledge', selectedNodeId: node.id });
+      }, activeMapId);
+      commit(
+        { nodes: existing ? get().nodes : [...get().nodes, node], view: 'knowledge', activeMapId: node.mapId ?? activeMapId, selectedNodeId: node.id },
+        existing ? [] : [activeMapId],
+      );
       return node.id;
     },
 
     addExcerpt: (input) => {
       const excerpt: Excerpt = { ...input, id: uid('ex'), tags: ['摘录'], date: dateStr(0) };
-      const { nodes } = ensureWikiNodes(get().nodes, input.paraphrase);
-      commit({ excerpts: [excerpt, ...get().excerpts], nodes });
+      const activeMapId = get().activeMapId;
+      const { nodes, created } = ensureWikiNodes(get().nodes, input.paraphrase, activeMapId);
+      commit({ excerpts: [excerpt, ...get().excerpts], nodes }, created.length ? [activeMapId] : []);
       fireEvent('excerpt_created', excerpt.id, 15, '创建摘录卡');
       return excerpt.id;
     },
@@ -307,8 +485,9 @@ export const useAppStore = create<AppStore>((set, get) => {
     updateExcerpt: (id, patch) => {
       const excerpts = get().excerpts.map(e => e.id === id ? { ...e, ...patch } : e);
       const target = excerpts.find(e => e.id === id);
-      const { nodes } = ensureWikiNodes(get().nodes, target?.paraphrase ?? '');
-      commit({ excerpts, nodes });
+      const activeMapId = get().activeMapId;
+      const { nodes, created } = ensureWikiNodes(get().nodes, target?.paraphrase ?? '', activeMapId);
+      commit({ excerpts, nodes }, created.length ? [activeMapId] : []);
     },
 
     deleteExcerpt: (id) => {
@@ -396,15 +575,16 @@ export const useAppStore = create<AppStore>((set, get) => {
       const nodes = task?.nodeId
         ? get().nodes.map(n => n.id === task.nodeId ? { ...n, focusMin: (n.focusMin ?? 0) + safeMinutes } : n)
         : get().nodes;
-      commit({ focusLogs: [log, ...get().focusLogs], tasks, nodes });
+      commit({ focusLogs: [log, ...get().focusLogs], tasks, nodes }, task?.nodeId ? mapIdOfNode(task.nodeId) : []);
     },
 
     /* ================= KNOWLEDGE DAG EDITING ================= */
     addNode: (input) => {
       const title = input.title.trim();
       if (!title) return null;
-      const node = makeNode(title, get().nodes, { type: input.type, status: input.status, tags: input.tags ?? [] });
-      commit({ nodes: [...get().nodes, node], selectedNodeId: node.id });
+      const activeMapId = get().activeMapId;
+      const node = makeNode(title, get().nodes, { type: input.type, status: input.status, tags: input.tags ?? [] }, activeMapId);
+      commit({ nodes: [...get().nodes, node], selectedNodeId: node.id }, [activeMapId]);
       return node.id;
     },
 
@@ -414,16 +594,17 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (target && typeof patch.summary === 'string' && patch.summary.trim().length >= 20) {
         fireEvent('node_summary', id, 20, `写下「${target.title}」费曼总结`);
       }
-      commit({ nodes });
+      commit({ nodes }, target?.mapId ? [target.mapId] : []);
     },
 
     moveNode: (id, x, y) => {
       const safeX = Math.max(10, Math.round(x));
       const safeY = Math.max(10, Math.round(y));
-      commit({ nodes: get().nodes.map(n => n.id === id ? { ...n, x: safeX, y: safeY } : n) });
+      commit({ nodes: get().nodes.map(n => n.id === id ? { ...n, x: safeX, y: safeY } : n) }, mapIdOfNode(id));
     },
 
     deleteNode: (id) => {
+      const removedMap = mapIdOfNode(id);
       const nodes = get().nodes
         .filter(n => n.id !== id)
         .map(n => ({
@@ -431,8 +612,10 @@ export const useAppStore = create<AppStore>((set, get) => {
           prereqs: n.prereqs.filter(p => p !== id),
           related: n.related.filter(r => r !== id),
         }));
-      const selectedNodeId = get().selectedNodeId === id ? (nodes[0]?.id ?? null) : get().selectedNodeId;
-      commit({ nodes, selectedNodeId });
+      const selectedNodeId = get().selectedNodeId === id
+        ? (nodes.find(n => n.mapId === get().activeMapId)?.id ?? null)
+        : get().selectedNodeId;
+      commit({ nodes, selectedNodeId }, removedMap);
     },
 
     setNodeStatus: (id, status, extSourceCount = 0) => {
@@ -446,8 +629,9 @@ export const useAppStore = create<AppStore>((set, get) => {
         fireEvent('master_node', id, 40, `三重验证掌握「${target.title}」`);
       }
       const updated = get().nodes.map(n => n.id === id ? { ...n, status, manualUnverified: unverified } : n);
-      const { nodes, unlocked } = recomputeUnlocks(updated);
-      commit({ nodes });
+      const { nodes, unlocked, changedMapIds } = recomputeUnlocks(updated);
+      const dirty = Array.from(new Set([...(target.mapId ? [target.mapId] : []), ...changedMapIds]));
+      commit({ nodes }, dirty);
       if (unlocked.length) toast(`已自动解锁：${unlocked.join('、')}`);
       return { unverified };
     },
@@ -457,6 +641,8 @@ export const useAppStore = create<AppStore>((set, get) => {
       const curNodes = get().nodes;
       const target = curNodes.find(n => n.id === targetId);
       if (!target) return false;
+      const prereqNode = curNodes.find(n => n.id === prereqId);
+      if (!prereqNode || prereqNode.mapId !== target.mapId) return false;
       if (target.prereqs.includes(prereqId)) return false;
       if (hasPath(curNodes, targetId, prereqId)) {
         toast('检测到循环依赖，已阻止连线', { tone: 'danger' });
@@ -466,45 +652,54 @@ export const useAppStore = create<AppStore>((set, get) => {
         if (n.id !== targetId || n.prereqs.includes(prereqId)) return n;
         return { ...n, prereqs: [...n.prereqs, prereqId] };
       });
-      const { nodes, unlocked } = recomputeUnlocks(updated);
-      commit({ nodes });
+      const { nodes, unlocked, changedMapIds } = recomputeUnlocks(updated);
+      const dirty = Array.from(new Set([...(target.mapId ? [target.mapId] : []), ...changedMapIds]));
+      commit({ nodes }, dirty);
       if (unlocked.length) toast(`已自动解锁：${unlocked.join('、')}`);
       return true;
     },
 
     removePrereq: (targetId, prereqId) => {
-      commit({
-        nodes: get().nodes.map(n => n.id === targetId ? { ...n, prereqs: n.prereqs.filter(p => p !== prereqId) } : n),
-      });
+      commit(
+        { nodes: get().nodes.map(n => n.id === targetId ? { ...n, prereqs: n.prereqs.filter(p => p !== prereqId) } : n) },
+        mapIdOfNode(targetId),
+      );
     },
 
     toggleRelated: (idA, idB) => {
       if (idA === idB) return;
       const a = get().nodes.find(n => n.id === idA);
       if (!a) return;
+      const b = get().nodes.find(n => n.id === idB);
+      if (!b || b.mapId !== a.mapId) return;
       const has = a.related.includes(idB);
-      commit({
-        nodes: get().nodes.map(n => {
-          if (n.id === idA) return { ...n, related: has ? n.related.filter(r => r !== idB) : [...n.related, idB] };
-          if (n.id === idB) return { ...n, related: has ? n.related.filter(r => r !== idA) : [...n.related, idA] };
-          return n;
-        }),
-      });
+      commit(
+        {
+          nodes: get().nodes.map(n => {
+            if (n.id === idA) return { ...n, related: has ? n.related.filter(r => r !== idB) : [...n.related, idB] };
+            if (n.id === idB) return { ...n, related: has ? n.related.filter(r => r !== idA) : [...n.related, idA] };
+            return n;
+          }),
+        },
+        a.mapId ? [a.mapId] : [],
+      );
     },
 
     addNodeSource: (nodeId, title, ref = '手动') => {
       const clean = title.trim();
       if (!clean) return;
-      commit({
-        nodes: get().nodes.map(n => n.id === nodeId ? { ...n, sources: [...n.sources, { title: clean, ref }] } : n),
-      });
+      commit(
+        { nodes: get().nodes.map(n => n.id === nodeId ? { ...n, sources: [...n.sources, { title: clean, ref }] } : n) },
+        mapIdOfNode(nodeId),
+      );
       fireEvent('node_source', nodeId, 10, '为节点挂载出处');
     },
 
     removeNodeSource: (nodeId, index) => {
-      commit({
-        nodes: get().nodes.map(n => n.id === nodeId ? { ...n, sources: n.sources.filter((_, i) => i !== index) } : n),
-      });
+      commit(
+        { nodes: get().nodes.map(n => n.id === nodeId ? { ...n, sources: n.sources.filter((_, i) => i !== index) } : n) },
+        mapIdOfNode(nodeId),
+      );
     },
 
     addNodeQuiz: (nodeId, q, a, nextReviewAt) => {
@@ -515,15 +710,15 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (!isValidDateStr(reviewDate)) return false;
       const target = get().nodes.find(n => n.id === nodeId);
       if (!target) return false;
-      // Idempotent: patch approvals retried after a queue-write failure and repeated AI imports must not duplicate questions.
       if ((target.quizzes ?? []).some(x => x.q.trim() === cq && (x.a ?? '').trim() === ca)) return false;
       const quiz: NodeQuiz = {
         id: uid('qz'), q: cq, a: ca, passed: false, xpAwarded: false,
         intervalDays: Math.max(0, daysUntil(reviewDate) || 0), nextReviewAt: reviewDate,
       };
-      commit({
-        nodes: get().nodes.map(n => n.id === nodeId ? { ...n, quizzes: [...(n.quizzes ?? []), quiz] } : n),
-      });
+      commit(
+        { nodes: get().nodes.map(n => n.id === nodeId ? { ...n, quizzes: [...(n.quizzes ?? []), quiz] } : n) },
+        target.mapId ? [target.mapId] : [],
+      );
       return true;
     },
 
@@ -535,16 +730,19 @@ export const useAppStore = create<AppStore>((set, get) => {
       const target = get().nodes.find(n => n.id === nodeId);
       if (!target || !(target.quizzes ?? []).some(x => x.id === quizId)) return false;
       if ((target.quizzes ?? []).some(x => x.id !== quizId && x.q.trim() === cq && (x.a ?? '').trim() === ca)) return false;
-      commit({
-        nodes: get().nodes.map(n => n.id === nodeId
-          ? {
-            ...n,
-            quizzes: (n.quizzes ?? []).map(q => q.id === quizId
-              ? { ...q, q: cq, a: ca, nextReviewAt: reviewDate, intervalDays: Math.max(0, daysUntil(reviewDate) || 0) }
-              : q),
-          }
-          : n),
-      });
+      commit(
+        {
+          nodes: get().nodes.map(n => n.id === nodeId
+            ? {
+              ...n,
+              quizzes: (n.quizzes ?? []).map(q => q.id === quizId
+                ? { ...q, q: cq, a: ca, nextReviewAt: reviewDate, intervalDays: Math.max(0, daysUntil(reviewDate) || 0) }
+                : q),
+            }
+            : n),
+        },
+        target.mapId ? [target.mapId] : [],
+      );
       return true;
     },
 
@@ -553,27 +751,32 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (!isValidDateStr(reviewDate)) return false;
       const target = get().nodes.find(n => n.id === nodeId);
       if (!target || !(target.quizzes ?? []).some(x => x.id === quizId)) return false;
-      commit({
-        nodes: get().nodes.map(n => n.id === nodeId
-          ? {
-            ...n,
-            quizzes: (n.quizzes ?? []).map(q => q.id === quizId
-              ? { ...q, nextReviewAt: reviewDate, intervalDays: Math.max(0, daysUntil(reviewDate) || 0) }
-              : q),
-          }
-          : n),
-      });
+      commit(
+        {
+          nodes: get().nodes.map(n => n.id === nodeId
+            ? {
+              ...n,
+              quizzes: (n.quizzes ?? []).map(q => q.id === quizId
+                ? { ...q, nextReviewAt: reviewDate, intervalDays: Math.max(0, daysUntil(reviewDate) || 0) }
+                : q),
+            }
+            : n),
+        },
+        target.mapId ? [target.mapId] : [],
+      );
       return true;
     },
 
     deleteNodeQuiz: (nodeId, quizId) => {
-      commit({
-        nodes: get().nodes.map(n => n.id === nodeId ? { ...n, quizzes: (n.quizzes ?? []).filter(q => q.id !== quizId) } : n),
-      });
+      commit(
+        { nodes: get().nodes.map(n => n.id === nodeId ? { ...n, quizzes: (n.quizzes ?? []).filter(q => q.id !== quizId) } : n) },
+        mapIdOfNode(nodeId),
+      );
     },
 
     markQuizResult: (nodeId, quizId, passed, extSourceCount = 0) => {
       let earnedXP = false;
+      const targetMapId = get().nodes.find(n => n.id === nodeId)?.mapId;
       const updated = get().nodes.map(n => {
         if (n.id !== nodeId) return n;
         const quizzes = (n.quizzes ?? []).map(q => {
@@ -597,8 +800,9 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
         return nextNode;
       });
-      const { nodes, unlocked } = recomputeUnlocks(updated);
-      commit({ nodes });
+      const { nodes, unlocked, changedMapIds } = recomputeUnlocks(updated);
+      const dirty = Array.from(new Set([...(targetMapId ? [targetMapId] : []), ...changedMapIds]));
+      commit({ nodes }, dirty);
       if (earnedXP) {
         fireEvent('quiz_pass', quizId, 15, '首次通过自测题');
         toast('+15 XP · 首次通过自测题');
@@ -613,7 +817,8 @@ export const useAppStore = create<AppStore>((set, get) => {
     importRoadmap: (items) => {
       let nodes = [...get().nodes];
       let created = 0;
-      const findByTitle = (t: string) => nodes.find(n => n.title.toLowerCase() === t.toLowerCase());
+      const activeMapId = get().activeMapId;
+      const findByTitle = (t: string) => nodes.find(n => n.mapId === activeMapId && n.title.toLowerCase() === t.toLowerCase());
       items.forEach((it, idx) => {
         let node = findByTitle(it.title);
         if (!node) {
@@ -622,7 +827,7 @@ export const useAppStore = create<AppStore>((set, get) => {
             tags: ['路线导入'],
             x: 80 + it.depth * 225,
             y: 64 + (idx % 6) * 98,
-          });
+          }, activeMapId);
           nodes.push(node);
           created++;
         }
@@ -634,15 +839,16 @@ export const useAppStore = create<AppStore>((set, get) => {
         }
       });
       const unlockedRes = recomputeUnlocks(nodes);
-      commit({ nodes: unlockedRes.nodes });
+      commit({ nodes: unlockedRes.nodes }, [activeMapId]);
       return created;
     },
 
     /* ================= REFLECTIONS & DOUBTS ================= */
     addReflection: (input) => {
       const ref: Reflection = { ...input, id: uid('rf'), date: dateStr(0) };
-      const { nodes } = ensureWikiNodes(get().nodes, `${input.good} ${input.stuck} ${input.next}`);
-      commit({ reflections: [ref, ...get().reflections], nodes });
+      const activeMapId = get().activeMapId;
+      const { nodes, created } = ensureWikiNodes(get().nodes, `${input.good} ${input.stuck} ${input.next}`, activeMapId);
+      commit({ reflections: [ref, ...get().reflections], nodes }, created.length ? [activeMapId] : []);
       fireEvent('reflection', ref.id, 20, '完成复盘');
     },
 
@@ -679,7 +885,9 @@ export const useAppStore = create<AppStore>((set, get) => {
       const d = get().doubts.find(x => x.id === id);
       if (!d) return null;
       const title = d.question.slice(0, 22);
-      const existing = get().nodes.find(n => n.title.toLowerCase() === title.toLowerCase());
+      const activeMapId = get().activeMapId;
+      const existing = get().nodes.find(n => n.mapId === activeMapId && n.title.toLowerCase() === title.toLowerCase())
+        ?? get().nodes.find(n => n.title.toLowerCase() === title.toLowerCase());
       const node = existing ?? makeNode(title, get().nodes, {
         type: 'doubt',
         status: d.status === 'solved' ? 'mastered' : 'review',
@@ -687,8 +895,11 @@ export const useAppStore = create<AppStore>((set, get) => {
         tags: ['疑问'],
         sources: [{ title: '疑惑清单', ref: d.date }],
         summary: d.answer,
-      });
-      commit({ nodes: existing ? get().nodes : [...get().nodes, node], selectedNodeId: node.id });
+      }, activeMapId);
+      commit(
+        { nodes: existing ? get().nodes : [...get().nodes, node], activeMapId: node.mapId ?? activeMapId, selectedNodeId: node.id },
+        existing ? [] : [activeMapId],
+      );
       return node.id;
     },
 
@@ -696,23 +907,40 @@ export const useAppStore = create<AppStore>((set, get) => {
       const clean = title.trim();
       if (!clean) return;
       let nodes = get().nodes;
-      let node = nodes.find(n => n.title.toLowerCase() === clean.toLowerCase());
+      const activeMapId = get().activeMapId;
+      let node = nodes.find(n => n.mapId === activeMapId && n.title.toLowerCase() === clean.toLowerCase())
+        ?? nodes.find(n => n.title.toLowerCase() === clean.toLowerCase());
+      let created = false;
       if (!node) {
-        node = makeNode(clean, nodes, { status: 'locked' });
+        node = makeNode(clean, nodes, { status: 'locked' }, activeMapId);
         nodes = [...nodes, node];
+        created = true;
       }
-      commit({ nodes, view: 'knowledge', selectedNodeId: node.id });
+      commit({ nodes, view: 'knowledge', activeMapId: node.mapId ?? activeMapId, selectedNodeId: node.id }, created ? [activeMapId] : []);
     },
 
-    resetDemo: () => {
+    resetDemo: async () => {
       const seed = createSeedData();
-      applyData(seed, { fullReplace: true });
+      if (isTauriRuntime()) {
+        try {
+          await replaceAllStorageSafely(seed, 'pre-reset-demo');
+          set(seed);
+          toast('已恢复示例数据（旧数据已自动备份到 backups/）');
+          return true;
+        } catch (e) {
+          toast(`恢复示例失败，原数据未动：${e instanceof Error ? e.message : String(e)}`, { tone: 'danger' });
+          return false;
+        }
+      }
+      set(seed);
+      writeData(seed);
       toast('已恢复示例数据');
+      return true;
     },
 
     exportData: () => JSON.stringify(pickData(get()), null, 2),
 
-    importNativeBackup: (rawText) => {
+    importNativeBackup: async (rawText) => {
       let parsed: unknown;
       try { parsed = JSON.parse(rawText); } catch { throw new Error('文件不是有效的 JSON'); }
       const obj = parsed as Partial<AppData> | null;
@@ -721,7 +949,12 @@ export const useAppStore = create<AppStore>((set, get) => {
       }
       const next = normalizeLoaded(obj);
       next.lastSavedAt = clockTime();
-      applyData(next, { fullReplace: true });
+      if (isTauriRuntime()) {
+        await replaceAllStorageSafely(next, 'pre-import-json');
+      } else {
+        writeData(next);
+      }
+      set(next);
       return { notes: next.notes.length, nodes: next.nodes.length, excerpts: next.excerpts.length };
     },
 
@@ -729,18 +962,18 @@ export const useAppStore = create<AppStore>((set, get) => {
       if (!isTauriRuntime()) return;
       const loaded = await loadAppDataFromSqlite();
       if (loaded) set(normalizeLoaded(loaded));
-      else await saveSqliteNow(pickData(get()));
+      else await initializeFreshSqliteStorage(pickData(get()));
     },
 
     syncExternalInbox: async () => {
-      if (!isTauriRuntime()) return 0;
+      if (!isTauriRuntime() || !isHydratedSafe()) return 0;
       const external = await loadExternalInboxNotes();
       const existing = new Set(get().notes.map(n => n.id));
       const fresh = external.filter(n => !existing.has(n.id) && n.text.trim());
       if (!fresh.length) return 0;
-      const { nodes } = ensureWikiNodes(get().nodes, fresh.map(n => n.text).join('\n'));
-      // commit() schedules a snapshot save; sqlite.ts preserves origin='local-api' rows until this merge happens.
-      commit({ notes: [...fresh, ...get().notes], nodes });
+      const activeMapId = get().activeMapId;
+      const { nodes, created } = ensureWikiNodes(get().nodes, fresh.map(n => n.text).join('\n'), activeMapId);
+      commit({ notes: [...fresh, ...get().notes], nodes }, created.length ? [activeMapId] : []);
       return fresh.length;
     },
 

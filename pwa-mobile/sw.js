@@ -1,5 +1,5 @@
 /* KNO-OS mobile quick-capture service worker. Only caches the static app shell on this origin. */
-const CACHE = 'kno-mobile-v0.8.1';
+const CACHE = 'kno-mobile-v0.10.0';
 const APP_SHELL = [
   './index.html',
   './manifest.json',

@@ -1,4 +1,7 @@
 mod migrations;
+mod map_storage;
+
+use map_storage::*;
 
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -308,6 +311,8 @@ fn open_external_link(url: String) -> Result<(), String> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        // MUST run before tauri-plugin-sql so legacy kno_os.db is backed up prior to migration v2.
+        .plugin(kno_pre_backup_plugin())
         .plugin(
             tauri_plugin_sql::Builder::default()
                 .add_migrations("sqlite:kno_os.db", migrations::get_migrations())
@@ -326,6 +331,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            ensure_storage_dirs,
+            backup_storage_snapshot,
+            finalize_map_file,
+            discard_temp_map_file,
+            trash_map_file,
             store_source_file,
             read_stored_bytes,
             ai_chat_completion,

@@ -1,5 +1,7 @@
 # 知工 KNO-OS — 本地 MCP Server 与 HTTP 收件箱 API
 
+当前支持多知识网独立文件布局（0.10.0 起）：`KNO_DB_PATH` 仍指向总库 `kno_os.db`，读取层会自动从总库同级的 `maps/<id>.db` 读取全部知识网节点；旧单库布局也兼容。MCP/本地 API 只读网文件（`query_only`，读完立即关闭），不会直接修改知识网数据；`propose_graph_patch` 只写入总库待审批队列。
+
 这两个本地工具让外部程序（Claude Desktop / Cherry Studio 等支持 MCP 的客户端、浏览器扩展、手机快记页面）和知工协作。它们**不在桌面安装包里自动启动**，需要单独运行；都可以在同一个公开源码仓库的 `mcp-server/` 目录找到。
 
 ## 运行环境

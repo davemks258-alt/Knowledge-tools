@@ -3,6 +3,17 @@ export type ViewId = 'dashboard' | 'focus' | 'review' | 'collect' | 'knowledge' 
 export type CollectTab = 'notes' | 'excerpts' | 'aichat' | 'trash';
 export type NodeStatus = 'locked' | 'available' | 'learning' | 'mastered' | 'review';
 export type NodeType = 'concept' | 'skill' | 'fact' | 'doubt';
+export type KnowledgeMapTheme = 'inherit' | ThemeId;
+
+/** A named, colored field / "backpack" that owns a slice of the knowledge graph. */
+export interface KnowledgeMap {
+  id: string;
+  name: string;
+  color: string;
+  /** 'inherit' = use the app-wide theme; otherwise the whole window uses this map's theme on the Knowledge page. */
+  theme: KnowledgeMapTheme;
+  createdAt?: string;
+}
 
 export interface PomoConfig {
   focusMin: number;
@@ -22,6 +33,8 @@ export interface Prefs {
   navOrder?: ViewId[];
   /** Public GitHub repository (owner/repo) used by the manual update checker. Missing/empty = not configured. */
   updateRepo?: string;
+  /** Dashboard knowledge-mastery card scope. Missing = current knowledge map. */
+  knowledgeScope?: 'current' | 'all';
 }
 
 export interface Note {
@@ -49,6 +62,8 @@ export interface NodeQuiz {
 
 export interface KnowledgeNode {
   id: string;
+  /** Which knowledge map owns this node. Missing only in legacy data, normalized on load. */
+  mapId?: string;
   title: string;
   type: NodeType;
   status: NodeStatus;
@@ -132,6 +147,8 @@ export interface AppData {
   collectTab: CollectTab;
   selectedNodeId: string | null;
   prefs: Prefs;
+  knowledgeMaps: KnowledgeMap[];
+  activeMapId: string;
   notes: Note[];
   nodes: KnowledgeNode[];
   excerpts: Excerpt[];

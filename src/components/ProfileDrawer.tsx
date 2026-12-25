@@ -44,7 +44,7 @@ export function ProfileDrawer({ onClose }: { onClose: () => void }) {
     if (!file) return;
     try {
       const raw = await file.text();
-      const counts = importNativeBackup(raw);
+      const counts = await importNativeBackup(raw);
       toast(`已恢复备份：${counts.notes} 条便签 · ${counts.nodes} 个节点 · ${counts.excerpts} 张摘录`);
     } catch (error) {
       toast(error instanceof Error ? error.message : '导入失败', { tone: 'danger' });
@@ -77,7 +77,7 @@ export function ProfileDrawer({ onClose }: { onClose: () => void }) {
       tone: 'danger',
     });
     if (!ok) return;
-    resetDemo();
+    await resetDemo();
   };
 
   const handleExportObsidian = () => {
@@ -195,7 +195,7 @@ export function ProfileDrawer({ onClose }: { onClose: () => void }) {
               <div className="data-box">
                 <p style={{ margin: '0 0 8px' }}>
                   {isDesktop
-                    ? <>当前桌面版使用本机 SQLite（kno_os.db）保存数据，最近保存：<b className="mono">{lastSavedAt || clockTime()}</b>。</>
+                    ? <>当前桌面版使用总库 SQLite（kno_os.db）保存共享数据，每片知识网独立保存为 <span className="mono">maps/&lt;id&gt;.db</span>；最近保存：<b className="mono">{lastSavedAt || clockTime()}</b>。删除空网会移入 <span className="mono">maps-trash/</span>；升级、导入与恢复示例前会自动备份到 <span className="mono">backups/</span>。</>
                     : <>当前是浏览器预览，先用 localStorage 保存数据，最近保存：<b className="mono">{lastSavedAt || clockTime()}</b>。</>}
                 </p>
                 <p className="t-cap" style={{ margin: '0 0 8px', lineHeight: 1.75 }}>
